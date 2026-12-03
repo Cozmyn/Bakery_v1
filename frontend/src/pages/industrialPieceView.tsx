@@ -39,6 +39,33 @@ export function PieceMeasurementGrid({point,items,mode,scale,prefix,onSelect}:Gr
   </div>
 }
 
+// P3 is a flow of samples, not a row of physical lanes. A compact, split
+// table shows the complete recent sample set without making the page excessively tall.
+function PieceFlowTable({point,items,scale,prefix,onSelect}:GridProps){
+  const half=Math.ceil(items.length/2)
+  const groups=items.length>12?[items.slice(0,half),items.slice(half)]:[items]
+  return <div className="pieceFlowGrid" data-point-grid={point}>
+    {groups.map((group,g)=><div className="pieceFlowTableWrap" key={g}>
+      <table className="pieceFlowTable">
+        <thead><tr><th scope="col">Sample</th><th scope="col">W / L / H <small>mm</small></th><th scope="col">Vol. <small>L</small></th><th scope="col">Est. wt. <small>g</small></th><th scope="col">Confidence / temp.</th></tr></thead>
+        <tbody>{group.map((piece,i)=>{
+          const index=(g===0?0:half)+i
+          return <tr key={`${piece.pieceUid??'sample'}:${index}`} data-piece-card={point}>
+            <td><button className="pieceFlowSelect" type="button" onClick={()=>onSelect(piece)} aria-label={'Details for sample '+(index+1)}>
+              <span className="pieceFlowArt"><BreadThumbnail prefix={prefix+'-'+index} point={point} piece={piece} scale={scale}/></span>
+              <span className="pieceFlowId"><strong>#{index+1}</strong><small>{piece.rowIndex!=null?'Row '+piece.rowIndex:'Flow'}</small><span aria-hidden="true">›</span></span>
+            </button></td>
+            <td><span className="pieceFlowDims">{measurementText(piece.widthMm)} / {measurementText(piece.lengthMm)} / {measurementText(piece.heightMm)}</span></td>
+            <td className="pieceFlowNumber">{volumeText(piece.volumeMm3)}</td>
+            <td className="pieceFlowNumber">{measurementText(piece.estimatedWeightG)}</td>
+            <td><span className="pieceFlowConfidence">Confidence: <b>{piece.weightConfidence??'—'}</b></span>{piece.doughTemperatureC!=null?<small className="pieceFlowSecondary">Dough: {measurementText(piece.doughTemperatureC)} °C</small>:null}{piece.posInRow!=null?<small className="pieceFlowSecondary">Reported pos. {piece.posInRow}</small>:null}</td>
+          </tr>
+        })}</tbody>
+      </table>
+    </div>)}
+  </div>
+}
+
 type ViewProps={point:PointName,items:IndustrialPiece[],mode:'row'|'flow',scale:number,running:boolean,connected:boolean,readError?:string}
 export function IndustrialPieceView({point,items,mode,scale,running,connected,readError}:ViewProps){
   const id='piece-'+useId().replace(/[^a-zA-Z0-9_-]/g,'')
@@ -58,7 +85,8 @@ export function IndustrialPieceView({point,items,mode,scale,running,connected,re
     </div>:<>
       <div className="piecePointCaption"><span>{mode==='row'?'Latest reported row · left to right':'Recent P3 samples · not physical lanes'}</span><span>Last measurement: {latest===null?'—':fmtLocal(new Date(latest).toISOString())}</span></div>
       {readError?<div className="pieceReadWarning">Point refresh unavailable; displaying last received measurements.</div>:null}
-      <PieceMeasurementGrid point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>
+      {mode==='flow'?<PieceFlowTable point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>:<PieceMeasurementGrid point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>}
+
       <div className="pieceSummary" aria-label="Statistics for displayed snapshot">
         {summaries.map(s=><div key={s.key}><span>{s.label} · {s.unit}</span><strong>{s.stats?measurementText(s.stats.mean,s.digits):'—'} <small>avg</small></strong><span>Min {s.stats?measurementText(s.stats.min,s.digits):'—'} · Max {s.stats?measurementText(s.stats.max,s.digits):'—'}</span>{s.stats && s.stats.count!==items.length?<span>{s.stats.count}/{items.length} available</span>:null}</div>)}
       </div>

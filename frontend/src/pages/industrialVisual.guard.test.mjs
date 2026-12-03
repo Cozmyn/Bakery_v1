@@ -10,7 +10,10 @@ test('one integrated card per measurement replaces old duplicate tiles and belt'
   assert.doesNotMatch(sections,/<PieceTiles|function PieceTiles/)
   assert.doesNotMatch(view,/industrialBeltWindow|industrialBeltSvg/)
   assert.match(view,/items\.map\(\(piece,index\)/)
-  assert.doesNotMatch(view,/items\.slice/)
+  assert.match(view,/function PieceFlowTable/)
+  assert.match(view,/items\.slice\(0,half\),items\.slice\(half\)/) // partition only; both halves rendered
+  assert.match(view,/groups\.map/)
+  assert.match(view,/group\.map/)
   for(const field of ['volumeMm3','heightMm','widthMm','lengthMm','estimatedWeightG','weightConfidence','doughTemperatureC','rowIndex','posInRow']) assert.ok(view.includes(field),field)
   for(const section of ['LiveHero','LiveKpiRail','AcquisitionSourceStrip','LiveAttentionZone','ProcessPackagingPanel','LiveBatchPanel','LiveTrendChart','VisionPanel']) assert.ok(live.includes('<'+section),section)
 })
