@@ -74,3 +74,24 @@ export function reconcilePoint(previous: PointResp | null, incoming: PointResp):
   if(oldTime!==null && newTime===oldTime && next.length<previous.pieces.length) return previous
   return incoming
 }
+
+// Balance rows using the actual available content width, not viewport width.
+// Every row consumes the full width; no reserved empty columns or orphan card.
+// Preserve input order and use every measurement exactly once.
+export const PIECE_CARD_MIN_WIDTH = 156
+export const PIECE_CARD_GAP = 8
+export function balancedPieceRows<T>(items: readonly T[], availableWidth: number): T[][] {
+  if(!items.length) return []
+  if(!Number.isFinite(availableWidth) || availableWidth <= 0) return [[...items]]
+  const capacity = Math.max(1, Math.floor((availableWidth + PIECE_CARD_GAP) / (PIECE_CARD_MIN_WIDTH + PIECE_CARD_GAP)))
+  const rowCount = Math.ceil(items.length / capacity)
+  const base = Math.floor(items.length / rowCount)
+  const extra = items.length % rowCount
+  let offset = 0
+  return Array.from({length:rowCount}, (_,i)=>{
+    const size = base + (i < extra ? 1 : 0)
+    const row = items.slice(offset,offset+size)
+    offset += size
+    return row
+  })
+}
