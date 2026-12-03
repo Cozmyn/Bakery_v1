@@ -1909,3 +1909,28 @@ input:focus, select:focus, textarea:focus{ box-shadow: 0 0 0 4px var(--focus); b
 [data-theme="dark"] .cal3dMetaGrid > div{ background:rgba(15,23,42,0.45); }
 [data-theme="dark"] .cal3dBg{ fill:rgba(15,23,42,0.55); stroke:rgba(148,163,184,0.24); }
 @media (max-width: 1100px){ .cal3dMetaGrid{ grid-template-columns: repeat(2, minmax(130px, 1fr)); } }
+
+/* Industrial visual layer, scoped to point cards. All original tiles, controls,
+   dark/light themes and data channels remain unchanged. */
+.industrialPointView { display:grid; gap:10px; margin:4px 0 16px; }
+.industrialPointHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:13px; }
+.industrialPointHeading > div { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.industrialPointHeading > div > span, .industrialPointHint { color:var(--muted); font-size:12px; }
+.industrialPointHint { margin:0; line-height:1.55; }
+.industrialSchematicLabel { font-size:11px; font-weight:600; color:var(--muted); border:1px solid var(--border2); border-radius:6px; padding:4px 7px; }
+.industrialBeltWindow { background:#111820; border:1px solid #465161; border-radius:12px; overflow:hidden; min-width:0; }
+.industrialBeltHeader { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 12px; color:#c0cfdb; font-size:10px; font-weight:600; letter-spacing:.045em; }
+.industrialBeltScroll { overflow-x:auto; min-width:0; }
+.industrialBeltScroll:focus-visible { outline:2px solid #38bdf8; outline-offset:-2px; }
+.industrialBeltSvg { display:block; width:100%; max-height:430px; background:#18212b; }
+.industrialPieceTarget { cursor:pointer; outline:none; }
+.industrialPieceTarget:focus-visible .industrialPieceHit, .industrialPieceTarget:hover .industrialPieceHit { stroke:#38bdf8; stroke-opacity:1; stroke-width:2; stroke-dasharray:none; }
+.industrialSnapshotStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; }
+.industrialStat { display:grid; align-content:start; gap:5px; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px; min-width:0; font-size:11px; color:var(--muted); }
+.industrialStat strong { font-size:19px; color:var(--text); font-variant-numeric:tabular-nums; }
+.industrialStat small { font-size:11px; font-weight:400; }
+.industrialPieceDetails { display:grid; gap:0; margin:0; }
+.industrialPieceDetails > div { display:grid; grid-template-columns:minmax(100px,1fr) minmax(0,1.3fr); gap:12px; border-bottom:1px solid var(--border); padding:10px 0; }
+.industrialPieceDetails dt { color:var(--muted); }
+.industrialPieceDetails dd { margin:0; font-weight:600; overflow-wrap:anywhere; text-align:right; font-variant-numeric:tabular-nums; }
+@media(max-width:600px){ .industrialBeltHeader { padding:6px 8px; font-size:9px; } .industrialSnapshotStats { grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); } }

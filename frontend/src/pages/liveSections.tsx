@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react'
+import { IndustrialPieceView } from './industrialPieceView'
+import { finiteMeasurement, measurementText } from './industrialPieceLayout'
 import { Icon, Pill } from '../components/ui'
 import type { IndustrialDeviceSnapshot, IndustrialEncoderSnapshot, PieceAcquisitionMetricDto } from '../components/api'
 import type { CurrentRunResp, Product, StreamSnapshot, TelemetrySnapshot } from './live.types'
@@ -376,6 +378,7 @@ export function PointPanel({ title, badge, secondaryBadge, items, mode }:{
           {secondaryBadge && <span className="badge">{secondaryBadge}</span>}
         </div>
       </div>
+      <IndustrialPieceView point={title} items={items} mode={mode} />
       <PieceTiles items={items} mode={mode} />
     </div>
   )
@@ -427,22 +430,24 @@ export function VisionPanel({
 
 export function PieceTiles({ items, mode }:{ items:any[], mode:'row'|'flow' }){
   const maxH = useMemo(() => {
-    const hs = items.map(x => Number(x.heightMm)).filter(n => Number.isFinite(n))
+    const hs = items.map(x => finiteMeasurement(x.heightMm)).filter((n): n is number => n !== null && n > 0)
     return hs.length ? Math.max(...hs) : 1
   }, [items])
 
   if(!items.length) return <div style={{ color:'var(--muted)', fontSize: 12 }}>No data yet.</div>
 
-  const display = mode==='row' ? items.slice(0,6) : items.slice(0,21)
+  // Show every measurement provided by the existing snapshot, including rows >6 and P3 >21.
+  const display = items
 
   return (
     <div className="tiles">
       {display.map((x:any, i:number) => {
-        const volL = Number(x.volumeMm3) / 1_000_000
-        const h = Number(x.heightMm)
-        const barPct = clamp((h / maxH) * 100, 8, 100)
+        const volume = finiteMeasurement(x.volumeMm3)
+        const volL = volume === null ? null : volume / 1_000_000
+        const h = finiteMeasurement(x.heightMm)
+        const barPct = h === null ? 0 : clamp((h / maxH) * 100, 8, 100)
         return (
-          <div className="tile" key={x.pieceUid ?? i}>
+          <div className="tile" key={`${x.pieceUid ?? 'sample'}:${i}`}>
             <div className="tileTop">
               <span>{x.rowIndex != null ? `Row ${x.rowIndex}` : 'Flow'}</span>
               <span className="posBadge">{x.posInRow != null ? `L→R #${x.posInRow}` : ''}</span>
@@ -451,10 +456,10 @@ export function PieceTiles({ items, mode }:{ items:any[], mode:'row'|'flow' }){
               <div className="tileBar" style={{ height: `${barPct}%` }} />
             </div>
             <div className="tileMeta">
-              <div><strong>{volL.toFixed(3)} L</strong> <span className="m">vol</span></div>
-              <div className="m">W {Number(x.widthMm).toFixed(1)} • L {Number(x.lengthMm).toFixed(1)} • H {Number(x.heightMm).toFixed(1)} mm</div>
-              <div className="m">Est {Number(x.estimatedWeightG).toFixed(1)} g ({x.weightConfidence})</div>
-              {x.doughTemperatureC != null ? <div className="m">Dough temp {Number(x.doughTemperatureC).toFixed(1)}°C</div> : null}
+              <div><strong>{measurementText(volL,3)} L</strong> <span className="m">vol</span></div>
+              <div className="m">W {measurementText(x.widthMm)} • L {measurementText(x.lengthMm)} • H {measurementText(x.heightMm)} mm</div>
+              <div className="m">Est {measurementText(x.estimatedWeightG)} g ({x.weightConfidence ?? '—'})</div>
+              {x.doughTemperatureC != null ? <div className="m">Dough temp {measurementText(x.doughTemperatureC)}°C</div> : null}
             </div>
           </div>
         )
