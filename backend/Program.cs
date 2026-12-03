@@ -204,7 +204,10 @@ if (observability.TracingEnabled)
 }
 
 builder.Services.AddControllers();
-builder.Services.AddSignalR();
+builder.Services.AddSignalR().AddStackExchangeRedis(redisConnectionString, options =>
+{
+    options.Configuration.ChannelPrefix = RedisChannel.Literal("bakery-live-signalr");
+});
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;

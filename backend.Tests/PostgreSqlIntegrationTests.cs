@@ -54,18 +54,18 @@ public class PostgreSqlIntegrationTests
             return;
         }
 
-        var schema = "bakery_it_" + Guid.NewGuid().ToString("N");
+        var database = "bakery_it_" + Guid.NewGuid().ToString("N");
         await using var admin = new NpgsqlConnection(baseConnectionString);
         await admin.OpenAsync();
         await using (var create = admin.CreateCommand())
         {
-            create.CommandText = $"CREATE SCHEMA \"{schema}\";";
+            create.CommandText = $"CREATE DATABASE \"{database}\";";
             await create.ExecuteNonQueryAsync();
         }
 
         try
         {
-            var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { SearchPath = schema };
+            var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = database, SearchPath = "public", Pooling = false };
             var options = new DbContextOptionsBuilder<AppDbContext>()
                 .UseNpgsql(builder.ConnectionString)
                 .Options;
@@ -77,7 +77,7 @@ public class PostgreSqlIntegrationTests
                     ["DatabaseMigrations:Mode"] = "ApplyAndExit",
                     ["DatabaseMigrations:RunOnStartup"] = "true",
                     ["DatabaseMigrations:MigrationsPath"] = Path.Combine(FindRepositoryRoot(), "backend", "Database", "Migrations"),
-                    ["DatabaseMigrations:AdvisoryLockKey"] = "bakery-ai-advisor-test-" + schema
+                    ["DatabaseMigrations:AdvisoryLockKey"] = "bakery-ai-advisor-test-" + database
                 })
                 .Build();
 
@@ -85,6 +85,13 @@ public class PostgreSqlIntegrationTests
 
             await using var conn = new NpgsqlConnection(builder.ConnectionString);
             await conn.OpenAsync();
+            await using (var hypertables = conn.CreateCommand())
+            {
+                hypertables.CommandText = @"SELECT COUNT(*) FROM timescaledb_information.hypertables
+WHERE hypertable_schema = 'public' AND hypertable_name IN
+('MeasurementEvents','VisualDefectEvents','EncoderEvents','OperatorEvents','LineTelemetryEvents','PackagingLoadEvents','PackagingWeightEvents','AnalyticsBuckets20');";
+                Assert.Equal(8L, (long)(await hypertables.ExecuteScalarAsync() ?? 0L));
+            }
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = @"
@@ -260,7 +267,7 @@ WHERE table_schema = current_schema()
         finally
         {
             await using var drop = admin.CreateCommand();
-            drop.CommandText = $"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE;";
+            drop.CommandText = $"DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE);";
             await drop.ExecuteNonQueryAsync();
         }
     }

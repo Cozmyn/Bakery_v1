@@ -56,12 +56,12 @@ public static class DbMigrationService
         var connection = db.Database.GetDbConnection();
         await EnsureOpenAsync(connection, ct);
 
-        await ExecuteNonQueryAsync(connection, null, CreateHistoryTableSql, ct);
         await ExecuteScalarAsync(connection, null, "SELECT pg_advisory_lock(hashtext(@lockKey));", ct,
             ("lockKey", options.AdvisoryLockKey));
 
         try
         {
+            await ExecuteNonQueryAsync(connection, null, CreateHistoryTableSql, ct);
             var applied = await LoadAppliedMigrationsAsync(connection, ct);
             var pending = 0;
 

@@ -17,6 +17,14 @@ function hasJsonContentType(res: Response){
   return ct.includes('application/json') || ct.includes('+json')
 }
 
+async function isCsrfRejection(res: Response){
+  if(res.status !== 400 || !hasJsonContentType(res)) return false
+  try{
+    const body = await res.clone().json()
+    return body?.type === 'https://bakery-ai-advisor.local/problems/csrf-token-invalid'
+  }catch{ return false }
+}
+
 async function readError(res: Response){
   const txt = await res.text()
   if(!txt) return `HTTP ${res.status}`
@@ -78,12 +86,19 @@ export async function getCsrfRequestHeaders(force = false): Promise<Record<strin
 export async function refreshAccessToken(): Promise<string | null>{
   if(!refreshPromise){
     refreshPromise = (async () => {
-      const token = await getCsrfToken()
-      const res = await fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: token ? { [csrfHeaderName]: token } : undefined,
-      })
+      const send = async (force = false) => {
+        const token = await getCsrfToken(force)
+        return fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: token ? { [csrfHeaderName]: token } : undefined,
+        })
+      }
+      let res = await send()
+      if(await isCsrfRejection(res)){
+        csrfToken = null
+        res = await send(true)
+      }
 
       if(!res.ok){
         window.dispatchEvent(new CustomEvent('auth-expired'))
@@ -127,27 +142,30 @@ async function fetchJson<T>(path: string, token: string | null, init?: RequestIn
 }
 
 export async function api<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
-  const first = await fetchJson<T>(path, token, init)
-  if(first.res.ok) return first.value as T
-
-  if(first.res.status === 400){
-    const text = await first.res.clone().text().catch(() => '')
-    if(text.includes('csrf')){
+  let activeToken = token
+  let csrfRetried = false
+  let authRetried = false
+  let result = await fetchJson<T>(path, activeToken, init)
+  while(!result.res.ok){
+    if(!csrfRetried && isUnsafeMethod(init?.method) && await isCsrfRejection(result.res)){
+      csrfRetried = true
       csrfToken = null
-      await getCsrfToken(true)
+      if(!await getCsrfToken(true)) break
+      result = await fetchJson<T>(path, activeToken, init)
+      continue
     }
-  }
-
-  if(first.res.status === 401 && token && path !== '/auth/refresh'){
-    const nextToken = await refreshAccessToken()
-    if(nextToken){
-      const retry = await fetchJson<T>(path, nextToken, init)
-      if(retry.res.ok) return retry.value as T
-      throw new Error(await readError(retry.res))
+    if(!authRetried && result.res.status === 401 && activeToken && path !== '/auth/refresh'){
+      authRetried = true
+      const nextToken = await refreshAccessToken()
+      if(!nextToken) break
+      activeToken = nextToken
+      result = await fetchJson<T>(path, activeToken, init)
+      continue
     }
+    break
   }
-
-  throw new Error(await readError(first.res))
+  if(result.res.ok) return result.value as T
+  throw new Error(await readError(result.res))
 }
 
 async function fetchDownload(path: string, token: string | null, init?: RequestInit){
@@ -169,13 +187,9 @@ async function fetchDownload(path: string, token: string | null, init?: RequestI
 export async function apiDownload(path: string, token: string | null, fallbackFilename: string, init?: RequestInit){
   let res = await fetchDownload(path, token, init)
 
-  if(res.status === 400){
-    const text = await res.clone().text().catch(() => '')
-    if(text.includes('csrf')){
-      csrfToken = null
-      await getCsrfToken(true)
-      res = await fetchDownload(path, token, init)
-    }
+  if(isUnsafeMethod(init?.method) && await isCsrfRejection(res)){
+    csrfToken = null
+    if(await getCsrfToken(true)) res = await fetchDownload(path, token, init)
   }
 
   if(res.status === 401 && token){
