@@ -1,8 +1,11 @@
-// Presentation only: build a schematic from the existing point snapshot.
+// Display-only measurements and geometry; no production calculation or control.
+import type { PointResp } from './live.types'
+export type PointName = 'P1'|'P2'|'P3'
 export type IndustrialPiece = {
   pieceUid?: string | null
   rowIndex?: number | null
   posInRow?: number | null
+  pieceSeqIndex?: number | null
   widthMm?: number | null
   lengthMm?: number | null
   heightMm?: number | null
@@ -29,25 +32,45 @@ export function snapshotStats(items: IndustrialPiece[], key: 'widthMm'|'lengthMm
   if(!values.length) return null
   return { min: Math.min(...values), mean: values.reduce((a,b) => a+b, 0) / values.length, max: Math.max(...values), count: values.length }
 }
-
-export function industrialPieceLayout(items: IndustrialPiece[], mode: 'row'|'flow') {
-  // For P3 the columns are layout slots, never physical lanes or P1/P2 matches.
-  // Keep the API's sample order. Do not generate IDs, lane observations or measurements.
-  const columns = Math.max(1, mode === 'row' ? items.length : Math.min(items.length, 7))
-  const rows = Math.max(1, Math.ceil(items.length / columns))
-  const cellWidth = 100, cellHeight = 154
-  const dimensions = items.map(piece => {
-    const w = finiteMeasurement(piece.widthMm), l = finiteMeasurement(piece.lengthMm)
-    return w !== null && l !== null && w > 0 && l > 0 ? { width: w, length: l } : null
-  })
-  const valid = dimensions.filter((d): d is {width:number,length:number} => d !== null)
-  // One common scale across the snapshot preserves aspect and relative sizes.
-  const scale = valid.length ? Math.min(72 / Math.max(...valid.map(d => d.width)), 106 / Math.max(...valid.map(d => d.length))) : 1
-  const entries = items.map((piece, index) => {
-    const d = dimensions[index]
-    return { piece, index, x: (index % columns + .5) * cellWidth, y: Math.floor(index / columns) * cellHeight + 78,
-      width: d ? d.width * scale : null, length: d ? d.length * scale : null,
-      label: mode === 'row' ? (piece.posInRow == null ? 'Position —' : 'L→R #' + piece.posInRow) : 'Sample ' + (index + 1) }
-  })
-  return { entries, width: columns * cellWidth, height: rows * cellHeight, columns, rows, cellWidth, cellHeight }
+export function measuredDimensions(piece: IndustrialPiece) {
+  const w = finiteMeasurement(piece.widthMm), l = finiteMeasurement(piece.lengthMm)
+  return w !== null && l !== null && w > 0 && l > 0 ? { widthMm:w, lengthMm:l } : null
+}
+// One common isotropic scale across P1/P2/P3, not a separate stretch per point.
+// The horizontal illustration uses length on X and width on Y.
+export function measurementScale(items: IndustrialPiece[]): number {
+  const dims = items.map(measuredDimensions).filter((d): d is NonNullable<ReturnType<typeof measuredDimensions>> => d !== null)
+  return dims.length ? Math.min(128 / Math.max(...dims.map(d=>d.lengthMm)), 56 / Math.max(...dims.map(d=>d.widthMm))) : 1
+}
+export function measuredFootprint(piece: IndustrialPiece, scale: number) {
+  const dims = measuredDimensions(piece)
+  if(!dims || !Number.isFinite(scale) || scale <= 0) return null
+  return { length:dims.lengthMm*scale, width:dims.widthMm*scale }
+}
+export function pieceLabel(piece: IndustrialPiece, mode:'row'|'flow', index:number) {
+  return mode==='row' ? (piece.posInRow == null ? 'Position —' : 'L→R #' + piece.posInRow) : 'Sample ' + (index + 1)
+}
+export function activePointPieces(point: PointResp | null, runId: string | null): IndustrialPiece[] {
+  return runId && point?.running && point.runId===runId && Array.isArray(point.pieces) ? point.pieces : []
+}
+export function latestPieceTime(items: IndustrialPiece[]): number | null {
+  const times = items.map(x=>Date.parse(x.tsUtc ?? '')).filter(Number.isFinite)
+  return times.length ? Math.max(...times) : null
+}
+export function pointNeedsRead(point: PointResp | null, runId: string, connected: boolean, now: number): boolean {
+  const pieces = activePointPieces(point,runId)
+  const ts = latestPieceTime(pieces)
+  return !connected || !pieces.length || ts===null || now-ts>120000
+}
+// A delayed REST read or sparse realtime point must not replace newer samples.
+// Retain same-run last known data; activePointPieces excludes all earlier runs.
+export function reconcilePoint(previous: PointResp | null, incoming: PointResp): PointResp {
+  if(!previous || previous.runId!==incoming.runId || !previous.pieces?.length) return incoming
+  const next = Array.isArray(incoming.pieces) ? incoming.pieces : []
+  if(!next.length) return previous
+  const oldTime = latestPieceTime(previous.pieces), newTime = latestPieceTime(next)
+  if(oldTime!==null && (newTime===null || newTime<oldTime)) return previous
+  // At equal timestamps prefer the complete row/sample set, not a partial replay.
+  if(oldTime!==null && newTime===oldTime && next.length<previous.pieces.length) return previous
+  return incoming
 }

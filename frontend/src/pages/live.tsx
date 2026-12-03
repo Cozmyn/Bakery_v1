@@ -4,6 +4,7 @@ import { Button, DeferredRender, SkeletonCard, UiChip, Modal, Pill, StatusBanner
 import type { CurrentRunResp, PointResp, Product, Reason, StreamSnapshot, ProcessTelemetry, TelemetrySnapshot } from './live.types'
 import { fmtLocal, promptLabel, toUtcISOString } from './live.types'
 import { AcquisitionSourceStrip, LiveAttentionZone, LiveBatchPanel, LiveHero, LiveKpiRail, PointPanel, ProcessPackagingPanel, VisionPanel } from './liveSections'
+import { activePointPieces, measurementScale, pointNeedsRead, reconcilePoint, type PointName } from './industrialPieceLayout'
 import { LEGACY_LIVE_POLLING_INTERVALS_MS, LEGACY_LIVE_STREAM_DESCRIPTION } from './liveRuntime'
 import { liveRealtimeLastEventStorageKey, snapshotToCurrentRun, snapshotToPoint, snapshotToTelemetry, trimRealtimeSnapshot, isNewerLiveSnapshot, type LiveRealtimeSnapshot } from './liveRealtime'
 import { buildLiveSignalRConnection, joinLiveLine, signalREnvelopeToSnapshot, type LiveRealtimeEnvelope, type LiveSignalRConnection } from './liveSignalR'
@@ -35,6 +36,9 @@ export default function LivePage({ token, role }: Props){
   const [p1, setP1] = useState<PointResp | null>(null)
   const [p2, setP2] = useState<PointResp | null>(null)
   const [p3, setP3] = useState<PointResp | null>(null)
+  const [pointReadErrors, setPointReadErrors] = useState<Partial<Record<PointName,string>>>({})
+  const pointSnapshotsRef = useRef<Record<PointName,PointResp|null>>({P1:null,P2:null,P3:null})
+  pointSnapshotsRef.current = {P1:p1,P2:p2,P3:p3}
   const [acquisitionDevices, setAcquisitionDevices] = useState<IndustrialDeviceSnapshot[]>([])
   const [acquisitionEncoders, setAcquisitionEncoders] = useState<IndustrialEncoderSnapshot[]>([])
   const [acquisitionMetricsByDevice, setAcquisitionMetricsByDevice] = useState<Record<string, PieceAcquisitionMetricDto>>({})
@@ -105,14 +109,6 @@ export default function LivePage({ token, role }: Props){
     }catch(e:any){ setErr(e.message) }
   }
 
-  async function refreshPoints(){
-    if(!runId) return
-    try{
-      setP1(await api<PointResp>(`/live/points/P1`, token))
-      setP2(await api<PointResp>(`/live/points/P2`, token))
-      setP3(await api<PointResp>(`/live/points/P3`, token))
-    }catch(e:any){ setErr(e.message) }
-  }
 
   async function refreshTelemetry(){
     try{
@@ -220,9 +216,18 @@ export default function LivePage({ token, role }: Props){
     const nextP1 = snapshotToPoint(snap, 'P1')
     const nextP2 = snapshotToPoint(snap, 'P2')
     const nextP3 = snapshotToPoint(snap, 'P3')
-    if(nextP1) setP1(nextP1)
-    if(nextP2) setP2(nextP2)
-    if(nextP3) setP3(nextP3)
+    if(nextP1) setP1(previous=>reconcilePoint(previous,nextP1))
+    if(nextP2) setP2(previous=>reconcilePoint(previous,nextP2))
+    if(nextP3) setP3(previous=>reconcilePoint(previous,nextP3))
+    if(nextP1?.pieces.length || nextP2?.pieces.length || nextP3?.pieces.length){
+      setPointReadErrors(previous=>{
+        const next={...previous}
+        if(nextP1?.pieces.length) delete next.P1
+        if(nextP2?.pieces.length) delete next.P2
+        if(nextP3?.pieces.length) delete next.P3
+        return next
+      })
+    }
 
     setLastUpdatedAt(new Date().toISOString())
   }
@@ -249,14 +254,36 @@ export default function LivePage({ token, role }: Props){
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamStatus.state])
 
-  // Legacy point polling is only a degraded fallback while realtime is not connected.
+  // SignalR remains primary. Read individual missing/stale points through the
+  // existing REST fallback even if the stream is connected but incomplete.
   useEffect(() => {
-    if(streamStatus.state === 'connected') return
-    refreshPoints()
+    setPointReadErrors({})
+    if(!runId) return
+    let alive = true
+    let inFlight = false
+    const setters = {P1:setP1,P2:setP2,P3:setP3}
+    const connected = streamStatus.state === 'connected'
+    async function refreshPoints(){
+      if(!alive || inFlight) return
+      inFlight = true
+      try{
+        const names:PointName[] = ['P1','P2','P3']
+        await Promise.all(names.filter(point=>pointNeedsRead(pointSnapshotsRef.current[point],runId!,connected,Date.now())).map(async point=>{
+          try{
+            const value=await api<PointResp>(`/live/points/${point}`,token)
+            if(!alive || !value.running || value.runId!==runId) return
+            setters[point](previous=>reconcilePoint(previous,value))
+            setPointReadErrors(previous=>{const next={...previous};delete next[point];return next})
+          }catch(e){
+            if(alive) setPointReadErrors(previous=>({...previous,[point]:e instanceof Error?e.message:'Unable to read point'}))
+          }
+        }))
+      }finally{inFlight=false}
+    }
+    void refreshPoints()
     const t = setInterval(refreshPoints, LEGACY_LIVE_POLLING_INTERVALS_MS.points)
-    return () => clearInterval(t)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, streamStatus.state])
+    return () => {alive=false;clearInterval(t)}
+  }, [runId, streamStatus.state, token])
 
 
   // Legacy telemetry polling is only a degraded fallback while realtime is not connected.
@@ -616,6 +643,11 @@ export default function LivePage({ token, role }: Props){
     || prompts[0]
   const activeStatus = !running ? 'Idle' : (((current as any).run.status === 'Draining' || stream.status === 'Draining') ? 'Draining' : 'Running')
   const attentionCount = alerts.length + prompts.length
+  const pointItems = useMemo(()=>({
+    P1:activePointPieces(p1,runId),P2:activePointPieces(p2,runId),P3:activePointPieces(p3,runId)
+  }),[p1,p2,p3,runId])
+  const pointScale = useMemo(()=>measurementScale([...pointItems.P1,...pointItems.P2,...pointItems.P3]),[pointItems])
+  const pointConnected = streamStatus.state==='connected'
 
   return (
     <div className="grid livePhase1Page">
@@ -675,6 +707,13 @@ export default function LivePage({ token, role }: Props){
         onCloseAlert={closeAlert}
       />
 
+      <div className="liveMeasurementFlow" aria-label="Production measurement points">
+        <PointPanel key={`P1:${runId??'idle'}`} title="P1" badge="Latest row · REST fallback 60s" items={pointItems.P1} mode="row" scale={pointScale} running={running} connected={pointConnected} readError={pointReadErrors.P1} />
+        <PointPanel key={`P2:${runId??'idle'}`} title="P2" badge="Latest row · REST fallback 60s" secondaryBadge="Numărare: stânga → dreapta" items={pointItems.P2} mode="row" scale={pointScale} running={running} connected={pointConnected} readError={pointReadErrors.P2} />
+        <VisionPanel stream={stream} defects={defects} defectTypes={defectTypes} renderImage={(imageTokenId) => <AuthImage imageTokenId={imageTokenId} />} />
+        <PointPanel key={`P3:${runId??'idle'}`} title="P3" badge="Recent samples · REST fallback 60s" items={pointItems.P3} mode="flow" scale={pointScale} running={running} connected={pointConnected} readError={pointReadErrors.P3} />
+      </div>
+
       <ProcessPackagingPanel
         telemetry={telemetry}
       />
@@ -694,18 +733,6 @@ export default function LivePage({ token, role }: Props){
         />
       </div>
 
-      <PointPanel title="P1" badge="Last row • refresh 60s" items={p1?.pieces ?? []} mode="row" />
-
-      <PointPanel title="P2" badge="Last row • refresh 60s" secondaryBadge="Numărare: stânga → dreapta" items={p2?.pieces ?? []} mode="row" />
-
-      <VisionPanel
-        stream={stream}
-        defects={defects}
-        defectTypes={defectTypes}
-        renderImage={(imageTokenId) => <AuthImage imageTokenId={imageTokenId} />}
-      />
-
-      <PointPanel title="P3" badge="Refresh 60s" items={p3?.pieces ?? []} mode="flow" />
       {/* Batch modal */}
       <Modal
         open={batchModal.open}
