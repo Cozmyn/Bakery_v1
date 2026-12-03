@@ -45,6 +45,9 @@ jobs:
       - name: Security audit
         run: npm audit --omit=dev --audit-level=moderate
 
+      - name: Apply Recharts compatibility patch
+        run: npm run patch:recharts-vite8
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -216,7 +219,7 @@ jobs:
           docker build
           --build-arg VITE_API_BASE_URL=https://bakery.example.invalid
           --build-arg VITE_ENABLE_ENTERPRISE_SSO=true
-          -t bakery-ai-advisor-frontend:${{ github.sha }} ./frontend
+          -f frontend/Dockerfile -t bakery-ai-advisor-frontend:${{ github.sha }} .
 
       - name: Build Edge simulator image
         run: docker build -t bakery-acquisition-edge-sim:${{ github.sha }} ./edge/Bakery.Acquisition.Edge

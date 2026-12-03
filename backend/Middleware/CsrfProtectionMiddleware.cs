@@ -23,7 +23,7 @@ public class CsrfProtectionMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!_options.Enabled || SafeMethods.Contains(context.Request.Method) || IsExempt(context.Request.Path))
+        if (!_options.Enabled || SafeMethods.Contains(context.Request.Method) || IsExempt(context.Request.Path) || IsMachineIngest(context))
         {
             await _next(context);
             return;
@@ -51,6 +51,13 @@ public class CsrfProtectionMiddleware
         }
 
         await _next(context);
+    }
+
+    // Only the exact machine endpoint is exempt; its dedicated EdgeIngest authorization policy remains mandatory.
+    private static bool IsMachineIngest(HttpContext context)
+    {
+        return HttpMethods.IsPost(context.Request.Method) &&
+               string.Equals(context.Request.Path.Value?.TrimEnd('/'), "/acquisition/ingest/batch", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsExempt(PathString path)
