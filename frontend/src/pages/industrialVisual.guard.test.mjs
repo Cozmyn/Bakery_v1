@@ -10,6 +10,10 @@ test('one integrated card per measurement replaces old duplicate tiles and belt'
   assert.doesNotMatch(sections,/<PieceTiles|function PieceTiles/)
   assert.doesNotMatch(view,/industrialBeltWindow|industrialBeltSvg/)
   assert.match(view,/items\.map\(\(piece,index\)/)
+  assert.match(view,/balancedPieceRows\(indexed,availableWidth\)/)
+  assert.match(view,/rows\.map/)
+  assert.match(view,/row\.map/)
+  assert.match(view,/new ResizeObserver\(measure\)/)
   assert.match(view,/function PieceFlowTable/)
   assert.match(view,/items\.slice\(0,half\),items\.slice\(half\)/) // partition only; both halves rendered
   assert.match(view,/groups\.map/)
@@ -29,4 +33,15 @@ test('missing downstream measurements use independent existing read-only REST fa
   assert.match(live,/pointNeedsRead\(pointSnapshotsRef\.current\[point\]/)
   assert.match(live,/api<PointResp>\(`\/live\/points\/\$\{point\}`/)
   assert.match(live,/Promise\.all\(names\.filter/)
+})
+
+test('adaptive visual defaults to full-width product cards with optional compact P3 table',()=>{
+  const css=readFileSync(new URL('../styles/app.css',import.meta.url),'utf8')
+  assert.match(view,/useState<'cards'\|'table'>\('cards'\)/)
+  assert.match(view,/aria-pressed=\{flowView==='cards'\}/)
+  assert.match(css,/\.pieceMeasurementRow \{[^}]*width:100%/)
+  assert.match(css,/\.pieceMeasurementGrid \.pieceMeasurementCard \{[^}]*flex:1 1[^}]*container-type:inline-size/)
+  assert.match(css,/\.pieceThumbnail \{[^}]*width:100%; height:auto; aspect-ratio:2 \/ 1/)
+  assert.match(css,/\.pieceDimensions b,\.pieceValues b \{[^}]*font-size:clamp\([^)]*cqi/)
+  assert.doesNotMatch(css,/\.pieceMeasurementGrid \{[^}]*auto-fill/)
 })

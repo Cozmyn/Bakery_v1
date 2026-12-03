@@ -1,7 +1,7 @@
-import React, { useId, useMemo, useState } from 'react'
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Modal, Button } from '../components/ui'
 import { BreadThumbnail } from './industrialBreadArtwork'
-import { finiteMeasurement, measurementText, snapshotStats, pieceLabel, latestPieceTime, type IndustrialPiece, type PointName } from './industrialPieceLayout'
+import { finiteMeasurement, measurementText, snapshotStats, pieceLabel, latestPieceTime, balancedPieceRows, PIECE_CARD_MIN_WIDTH, PIECE_CARD_GAP, type IndustrialPiece, type PointName } from './industrialPieceLayout'
 import { fmtLocal } from './live.types'
 
 const summaryFields = [
@@ -19,11 +19,31 @@ function volumeText(value: unknown){
 
 type GridProps={point:PointName,items:IndustrialPiece[],mode:'row'|'flow',scale:number,prefix:string,onSelect:(piece:IndustrialPiece)=>void}
 export function PieceMeasurementGrid({point,items,mode,scale,prefix,onSelect}:GridProps){
-  return <div className="pieceMeasurementGrid" data-point-grid={point}>
-    {items.map((piece,index)=>{
+  const gridRef=useRef<HTMLDivElement>(null)
+  const [availableWidth,setAvailableWidth]=useState(0)
+  useLayoutEffect(()=>{
+    const grid=gridRef.current
+    if(!grid) return
+    const measure=()=>setAvailableWidth(grid.clientWidth)
+    measure()
+    if(typeof ResizeObserver==='undefined'){
+      window.addEventListener('resize',measure)
+      return ()=>window.removeEventListener('resize',measure)
+    }
+    const observer=new ResizeObserver(measure)
+    observer.observe(grid)
+    return ()=>observer.disconnect()
+  },[])
+  const indexed=useMemo(()=>items.map((piece,index)=>({piece,index})),[items])
+  const rows=useMemo(()=>balancedPieceRows(indexed,availableWidth),[indexed,availableWidth])
+  const geometry={'--piece-card-min':PIECE_CARD_MIN_WIDTH+'px','--piece-gap':PIECE_CARD_GAP+'px'} as React.CSSProperties
+  return <div ref={gridRef} className="pieceMeasurementGrid" data-point-grid={point} style={geometry}>
+    {rows.map((row,rowIndex)=><div className="pieceMeasurementRow" key={rowIndex}>
+    {row.map(({piece,index})=>{
       const label=pieceLabel(piece,mode,index)
       const rowText=piece.rowIndex!=null ? 'Row '+piece.rowIndex : mode==='flow'?'Flow':'Row —'
       return <button type="button" className="pieceMeasurementCard" data-piece-card={point} key={`${piece.pieceUid ?? 'sample'}:${index}`} onClick={()=>onSelect(piece)}>
+        <span className="pieceCardBody">
         <span className="pieceMeasurementTop"><strong>{label}</strong><span>{rowText}</span></span>
         <span className="pieceThumbnailWell"><BreadThumbnail prefix={prefix+'-'+index} point={point} piece={piece} scale={scale}/></span>
         <span className="pieceDimensions" aria-label="Dimensions in millimetres">
@@ -34,8 +54,10 @@ export function PieceMeasurementGrid({point,items,mode,scale,prefix,onSelect}:Gr
         <span className="pieceValues"><span><small>Volume</small><b>{volumeText(piece.volumeMm3)} <em>L</em></b></span><span><small>Est. weight</small><b>{measurementText(piece.estimatedWeightG)} <em>g</em></b></span></span>
         <span className="pieceMeasurementFooter"><span>Confidence: <b>{piece.weightConfidence ?? '—'}</b></span>{piece.doughTemperatureC!=null?<span>Dough: <b>{measurementText(piece.doughTemperatureC)} °C</b></span>:null}</span>
         <span className="pieceDetailsLink">Details <span aria-hidden="true">›</span></span>
+        </span>
       </button>
     })}
+    </div>)}
   </div>
 }
 
@@ -70,6 +92,7 @@ type ViewProps={point:PointName,items:IndustrialPiece[],mode:'row'|'flow',scale:
 export function IndustrialPieceView({point,items,mode,scale,running,connected,readError}:ViewProps){
   const id='piece-'+useId().replace(/[^a-zA-Z0-9_-]/g,'')
   const [selected,setSelected]=useState<IndustrialPiece|null>(null)
+  const [flowView,setFlowView]=useState<'cards'|'table'>('cards')
   const summaries=useMemo(()=>summaryFields.map(field=>({...field,stats:snapshotStats(items,field.key,field.divisor)})),[items])
   const latest=latestPieceTime(items)
   const stale=latest!==null && Date.now()-latest>120000
@@ -85,12 +108,16 @@ export function IndustrialPieceView({point,items,mode,scale,running,connected,re
     </div>:<>
       <div className="piecePointCaption"><span>{mode==='row'?'Latest reported row · left to right':'Recent P3 samples · not physical lanes'}</span><span>Last measurement: {latest===null?'—':fmtLocal(new Date(latest).toISOString())}</span></div>
       {readError?<div className="pieceReadWarning">Point refresh unavailable; displaying last received measurements.</div>:null}
-      {mode==='flow'?<PieceFlowTable point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>:<PieceMeasurementGrid point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>}
+      {mode==='flow'?<div className="pieceViewSwitch" role="group" aria-label="P3 display mode">
+        <button type="button" aria-pressed={flowView==='cards'} onClick={()=>setFlowView('cards')}>Product view</button>
+        <button type="button" aria-pressed={flowView==='table'} onClick={()=>setFlowView('table')}>Compact table</button>
+      </div>:null}
+      {mode==='flow'&&flowView==='table'?<PieceFlowTable point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>:<PieceMeasurementGrid point={point} items={items} mode={mode} scale={scale} prefix={id} onSelect={setSelected}/>}
 
       <div className="pieceSummary" aria-label="Statistics for displayed snapshot">
         {summaries.map(s=><div key={s.key}><span>{s.label} · {s.unit}</span><strong>{s.stats?measurementText(s.stats.mean,s.digits):'—'} <small>avg</small></strong><span>Min {s.stats?measurementText(s.stats.min,s.digits):'—'} · Max {s.stats?measurementText(s.stats.max,s.digits):'—'}</span>{s.stats && s.stats.count!==items.length?<span>{s.stats.count}/{items.length} available</span>:null}</div>)}
       </div>
-      <p className="pieceIllustrationNote">Top-view illustration uses a shared measurement scale for P1/P2/P3. Appearance is illustrative, not a camera image or physical belt position.</p>
+      <p className="pieceIllustrationNote">Top-view illustrations preserve measured width and length proportions. Display zoom follows card size; use the numerical dimensions for comparisons between differently sized cards. Appearance is illustrative, not a camera image or physical belt position.</p>
     </>}
     <Modal open={selected!==null} title={point+' · Piece measurements'} subtitle="Values from the selected snapshot; the drawing is illustrative." onClose={()=>setSelected(null)} actions={<Button tone="primary" onClick={()=>setSelected(null)}>Close</Button>}>
       {selected?<dl className="industrialPieceDetails">
