@@ -224,6 +224,33 @@ jobs:
       - name: Build Edge simulator image
         run: docker build -t bakery-acquisition-edge-sim:${{ github.sha }} ./edge/Bakery.Acquisition.Edge
 
+      - name: Start isolated demo for runtime smoke test
+        env:
+          LLAMA__ENABLED: 'false'
+          ADVISOR__EXPLANATIONLLMENABLED: 'false'
+          AIADVISOR__EXPLANATIONLLMENABLED: 'false'
+        run: docker compose --env-file .env.demo -f docker-compose.demo.yml up -d --build --wait --wait-timeout 240
+
+      - name: Validate demo HTTP routes, login, API lists and SignalR
+        run: |
+          for i in $(seq 1 60); do
+            if curl -k -fsS https://localhost:6443/health/ready >/dev/null 2>&1; then
+              bash scripts/demo/demo_smoke_test.sh
+              exit $?
+            fi
+            sleep 2
+          done
+          echo "Demo readiness failed"
+          exit 1
+
+      - name: Collect demo logs on failure
+        if: failure()
+        run: docker compose --env-file .env.demo -f docker-compose.demo.yml logs --tail=100
+
+      - name: Stop isolated demo
+        if: always()
+        run: docker compose --env-file .env.demo -f docker-compose.demo.yml down -v
+
   release_evidence:
     name: Collect CI release evidence
     runs-on: ubuntu-latest

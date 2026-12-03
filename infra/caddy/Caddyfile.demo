@@ -10,15 +10,30 @@
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
   }
 
+  # SPA browser navigation shares some URLs with JSON endpoints (e.g. /products).
+  # Route only HTML document requests for known UI pages to the frontend.
+  @frontendPage {
+    method GET HEAD
+    header Accept *text/html*
+    path / /login /login/ /live /live/ /dashboard /dashboard/ /alerts /alerts/ /acquisition /acquisition/ /ai-advisor /ai-advisor/ /analytics /analytics/ /oee /oee/ /reports /reports/ /sessions /sessions/ /products /products/ /users /users/ /audit /audit/
+  }
+
   @backend {
-    path /auth* /admin* /alerts* /analytics* /audit* /batch-mix-sheet* /defect-types* /downtime-reasons* /health* /industrial-reports* /ingredients* /live* /metrics /oee* /products* /prompts* /recipes* /reports* /runs* /sim* /ai-advisor* /v1/*
+    path /auth /auth/* /admin /admin/* /alerts /alerts/* /analytics /analytics/* /audit /audit/* /batch-mix-sheet /batch-mix-sheet/* /batches /batches/* /defect-types /defect-types/* /downtime-reasons /downtime-reasons/* /industrial-reports /industrial-reports/* /ingredients /ingredients/* /live /live/* /health /health/* /oee /oee/* /products /products/* /prompts /prompts/* /recipes /recipes/* /reports /reports/* /runs /runs/* /sim /sim/* /simulator /simulator/* /ai-advisor /ai-advisor/* /acquisition /acquisition/* /pieces /pieces/* /v1 /v1/* /swagger /swagger/* /metrics
   }
 
-  handle @backend {
-    reverse_proxy backend:8080
-  }
+  # Preserve explicit order; API calls and SignalR must not reach SPA fallback.
+  route {
+    handle @frontendPage {
+      reverse_proxy frontend:8080
+    }
 
-  handle {
-    reverse_proxy frontend:8080
+    handle @backend {
+      reverse_proxy backend:8080
+    }
+
+    handle {
+      reverse_proxy frontend:8080
+    }
   }
 }

@@ -1,3 +1,5 @@
+import { decodeApiResponse, requireApiArray } from './apiResponse'
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'
 
 type AuthRefreshHandler = (token: string, role?: string) => void
@@ -120,6 +122,7 @@ async function fetchJson<T>(path: string, token: string | null, init?: RequestIn
   const method = init?.method || 'GET'
   const csrf = isUnsafeMethod(method) ? await getCsrfToken() : null
   const headers = {
+    'Accept': 'application/json',
     'Content-Type': 'application/json',
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...(csrf ? { [csrfHeaderName]: csrf } : {}),
@@ -133,12 +136,7 @@ async function fetchJson<T>(path: string, token: string | null, init?: RequestIn
   })
 
   if(!res.ok) return { res }
-  if(res.status === 204) return { res, value: undefined as unknown as T }
-
-  const txt = await res.text()
-  if(!txt) return { res, value: undefined as unknown as T }
-  if(hasJsonContentType(res)) return { res, value: JSON.parse(txt) as T }
-  return { res, value: txt as unknown as T }
+  return { res, value: await decodeApiResponse<T>(path, res) }
 }
 
 export async function api<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
@@ -166,6 +164,10 @@ export async function api<T>(path: string, token: string | null, init?: RequestI
   }
   if(result.res.ok) return result.value as T
   throw new Error(await readError(result.res))
+}
+
+export async function apiArray<T>(path: string, token: string | null, init?: RequestInit): Promise<T[]> {
+  return requireApiArray<T>(path, await api<unknown>(path, token, init))
 }
 
 async function fetchDownload(path: string, token: string | null, init?: RequestInit){
@@ -606,7 +608,7 @@ export type Calibration3DPreviewSnapshot = {
 }
 
 export function getIndustrialDevices(token: string | null){
-  return api<IndustrialDeviceSnapshot[]>('/acquisition/devices', token)
+  return apiArray<IndustrialDeviceSnapshot>('/acquisition/devices', token)
 }
 
 export function getIndustrialDevice(token: string | null, deviceKey: string){
@@ -614,24 +616,24 @@ export function getIndustrialDevice(token: string | null, deviceKey: string){
 }
 
 export function getIndustrialDeviceHealth(token: string | null, deviceKey: string, take = 50){
-  return api<CameraHealthEventDto[]>(`/acquisition/devices/${encodeURIComponent(deviceKey)}/health?take=${take}`, token)
+  return apiArray<CameraHealthEventDto>(`/acquisition/devices/${encodeURIComponent(deviceKey)}/health?take=${take}`, token)
 }
 
 export function getIndustrialDeviceConfig(token: string | null, deviceKey: string, take = 10){
-  return api<CameraConfigurationSnapshotDto[]>(`/acquisition/devices/${encodeURIComponent(deviceKey)}/config?take=${take}`, token)
+  return apiArray<CameraConfigurationSnapshotDto>(`/acquisition/devices/${encodeURIComponent(deviceKey)}/config?take=${take}`, token)
 }
 
 export function getIndustrialEncoders(token: string | null){
-  return api<IndustrialEncoderSnapshot[]>('/acquisition/encoders', token)
+  return apiArray<IndustrialEncoderSnapshot>('/acquisition/encoders', token)
 }
 
 export function getIndustrialEncoderHealth(token: string | null, encoderKey: string, take = 50){
-  return api<EncoderHealthEventDto[]>(`/acquisition/encoders/${encodeURIComponent(encoderKey)}/health?take=${take}`, token)
+  return apiArray<EncoderHealthEventDto>(`/acquisition/encoders/${encodeURIComponent(encoderKey)}/health?take=${take}`, token)
 }
 
 export function getPieceAcquisitionMetrics(token: string | null, pieceUid: string, runId?: string | null){
   const qs = runId ? `?runId=${encodeURIComponent(runId)}` : ''
-  return api<PieceAcquisitionMetricDto[]>(`/pieces/${encodeURIComponent(pieceUid)}/acquisition-metrics${qs}`, token)
+  return apiArray<PieceAcquisitionMetricDto>(`/pieces/${encodeURIComponent(pieceUid)}/acquisition-metrics${qs}`, token)
 }
 
 export function getRunAcquisitionFidelitySummary(token: string | null, runId: string){
