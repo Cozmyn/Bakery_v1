@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { api, apiBase, getIndustrialDevices, getIndustrialEncoders, getPieceAcquisitionMetrics, type IndustrialDeviceSnapshot, type IndustrialEncoderSnapshot, type PieceAcquisitionMetricDto } from '../components/api'
+import { api, apiArray, apiBase, getIndustrialDevices, getIndustrialEncoders, getPieceAcquisitionMetrics, type IndustrialDeviceSnapshot, type IndustrialEncoderSnapshot, type PieceAcquisitionMetricDto } from '../components/api'
 import { Button, DeferredRender, SkeletonCard, UiChip, Modal, Pill, StatusBanner } from '../components/ui'
 import type { CurrentRunResp, PointResp, Product, Reason, StreamSnapshot, ProcessTelemetry, TelemetrySnapshot } from './live.types'
 import { fmtLocal, promptLabel, toUtcISOString } from './live.types'
@@ -159,7 +159,7 @@ export default function LivePage({ token, role }: Props){
 
   async function loadProducts(){
     try{
-      const list = await api<Product[]>(`/products`, token)
+      const list = await apiArray<Product>(`/products`, token)
       const published = list.filter(p => (p as any).publishedAtUtc)
       setProducts(published)
       if(!selectedProduct && published.length) setSelectedProduct(published[0].id)
@@ -168,19 +168,19 @@ export default function LivePage({ token, role }: Props){
 
   async function loadIngredients(){
     try{
-      const list = await api<any[]>(`/ingredients`, token)
+      const list = await apiArray<any>(`/ingredients`, token)
       setAllIngredients(list)
       setSelectedIngredientId(current => current || list[0]?.id || '')
     }catch{ /* ignore */ }
   }
 
   async function loadReasons(){
-    try{ setReasons(await api<Reason[]>(`/downtime-reasons`, token)) }catch{ /* ignore */ }
+    try{ setReasons(await apiArray<Reason>(`/downtime-reasons`, token)) }catch{ /* ignore */ }
   }
 
   async function loadDefectTypes(){
     try{
-      const list = await api<any[]>(`/defect-types`, token)
+      const list = await apiArray<any>(`/defect-types`, token)
       const map: any = {}
       list.forEach(d => { map[d.code] = { label: d.label, category: d.category, severity: (d.severity ?? d.severityDefault ?? 2) } })
       setDefectTypes(map)
