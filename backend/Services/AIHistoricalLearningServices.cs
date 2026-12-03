@@ -1250,7 +1250,7 @@ public sealed class AINumericRecommendationSolverService
         AdvisoryOnly = true,
         HistoricalBasisJson = AIHistoricalLearningJson.Json(new { reason, advisoryOnly = true }),
         RiskJson = AIHistoricalLearningJson.Json(new { riskIfApplied = "Changing a target while higher-priority risk exists may increase loss or legal metrology risk.", riskIfNotApplied = "Continue monitoring and fix dominant driver first." }),
-        EvidenceJson = AIHistoricalLearningJson.Json(new { c.CohortId, c.DominantProblemCode, c.DominantProblemSummary, reason }),
+        EvidenceJson = AIHistoricalLearningJson.Json(new { c.CohortId, c.DominantProblemCode, c.DominantProblemSummary, reason, advisoryOnly = true, machineControlAllowed = false }),
         Source = "ai-historical-learning"
     };
 

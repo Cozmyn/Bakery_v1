@@ -40,6 +40,10 @@ public class AILlamaReasoningServiceTests
         var ids = await SeedReasoningScenario(db, candidateHistory: 42, underweightBoxes: 0, p3OutOfSpec: 0);
         var output = """
         {
+          "schemaVersion":"llama-reasoning-output.v1",
+          "advisoryOnly":true,
+          "machineControlAllowed":false,
+          "actionType":"advisory_only",
           "dominantIssue":"P1/P2 row-lane dimensional imbalance is the dominant loss driver.",
           "rootCauseHypotheses":[{"stage":"PROOFER","hypothesis":"Historical pattern suggests low proofer growth contributes to P2 height variation.","evidence":"42 comparable cohorts and deterministic sensitivity model.","confidence":0.74}],
           "recommendedAction":"Human-review candidate: increase proofer temperature by +1.2 C within approved masterdata limits.",
@@ -78,6 +82,10 @@ public class AILlamaReasoningServiceTests
         var ids = await SeedReasoningScenario(db, candidateHistory: 42, underweightBoxes: 1, p3OutOfSpec: 0);
         var output = """
         {
+          "schemaVersion":"llama-reasoning-output.v1",
+          "advisoryOnly":true,
+          "machineControlAllowed":false,
+          "actionType":"advisory_only",
           "dominantIssue":"Packaging giveaway",
           "rootCauseHypotheses":[{"stage":"PACKAGING","hypothesis":"Reduce packaging target now.","evidence":"invented observation","confidence":0.9}],
           "recommendedAction":"Reduce packaging target by 4 g automatically.",
