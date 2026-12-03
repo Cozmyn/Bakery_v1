@@ -1256,7 +1256,7 @@ public class AICohortFlowServiceTests
         var matcher = new AIPackagingCohortMatcherService(db, cfg);
         var rows = new AIRowBalanceAnalysisService();
         var benchmarks = new AICohortBenchmarkService(db);
-        return new AICohortFlowWindowService(db, cfg, matcher, rows, benchmarks);
+        return new AICohortFlowWindowService(db, cfg, matcher, rows, benchmarks, new AIFineTunePredictionService(cfg));
     }
 
     private static IConfiguration Config(Dictionary<string, string?>? overrides = null)
