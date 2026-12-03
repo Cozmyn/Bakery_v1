@@ -58,7 +58,7 @@ jobs:
         run: npm run build
 
       - name: Upload frontend build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -137,7 +137,7 @@ jobs:
           MIN_LINE_COVERAGE: '0.02'
 
       - name: Upload backend test evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-test-evidence
@@ -197,7 +197,7 @@ jobs:
         run: bash scripts/ci/check_market_phase3_assets.sh
 
       - name: Upload rendered Compose evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rendered-compose-configs
           path: /tmp/docker-compose*.rendered
@@ -271,7 +271,7 @@ jobs:
           DOCKER_JOB_RESULT: ${{ needs.docker_build.result }}
 
       - name: Upload release evidence package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-evidence
           path: artifacts/release-evidence
