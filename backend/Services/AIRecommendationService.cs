@@ -1046,6 +1046,23 @@ public class AIRecommendationService
                 kpi: "Estimated product weight and box minimum weight in the next live window");
         }
 
+        if (metric is "AVERAGE_LINE_SPEED" or "AVERAGE_ENCODER_SPEED" && actionType == AIActionType.AdjustSpeedWithApproval)
+        {
+            if (limits?.LineSpeedTargetMps is not decimal speedTarget ||
+                limits.LineSpeedMinMps is not decimal speedMin ||
+                limits.LineSpeedMaxMps is not decimal speedMax ||
+                speedMin <= 0m || speedMin > speedTarget || speedTarget > speedMax)
+                return NoPlan("Approved line speed target and valid range are missing for this product.");
+            return Plan(
+                title: $"Review line speed against {FormatMeasure(speedTarget, "m/s")}",
+                explanation: $"{productLabel}: observed line speed {FormatMeasure(actual, "m/s")} differs from the approved product target {FormatMeasure(speedTarget, "m/s")}. Review downstream dimensions, defects and box weight before considering any correction.",
+                exactAction: $"Review the approved line speed target {FormatMeasure(speedTarget, "m/s")} and range {RangeText(speedMin, speedMax, "m/s")} with the process specialist. Any external/manual change requires human approval and verification of product quality and underweight risk. The AI Advisor cannot and will not change line speed.",
+                benefit: "Expected benefit: improved throughput stability without compromising product dimensions or box minimum weight; verify before attributing any improvement to speed.",
+                reason: "Approved line speed target/range are available; the suggestion remains a human-reviewed advisory.",
+                measure: new { kind = "line_speed_target", currentValue = actual, targetValue = speedTarget, minAllowed = speedMin, maxAllowed = speedMax, unit = "m/s", direction },
+                kpi: "Line speed, P1/P2/P3 dimensions, VIS defects, and underweight boxes in subsequent cohorts");
+        }
+
         if (metric is "DEFECT_RATE_PCT" or "REJECT_RATE_PCT" or "OEE_QUALITY")
             return NoPlan("VIES/quality signal does not contain an exact approved process setpoint. Add a linked process limit or a stronger root-cause category before creating advice.");
 

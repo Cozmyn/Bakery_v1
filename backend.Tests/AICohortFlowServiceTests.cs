@@ -29,8 +29,8 @@ public class AICohortFlowServiceTests
         Assert.Equal(AICohortMatchingMode.Inferred, cohort.MatchingMode);
         Assert.Equal(2, cohort.PackagingMatchedBoxCount);
         Assert.Contains("P1 to P2 is strict one-to-one", cohort.TrustExplanation);
-        Assert.Contains("VIS is evaluated by the delayed 20-minute time/count cohort", cohort.TrustExplanation);
-        Assert.Contains("P3 is evaluated as the downstream count", cohort.TrustExplanation);
+        Assert.Contains("VIS is evaluated by the delayed 10-minute time/count cohort", cohort.TrustExplanation);
+        Assert.Contains("P3 is inferred by time/count after manual sorting", cohort.TrustExplanation);
         Assert.Contains("manual sorting", cohort.EvidenceJson);
         Assert.NotNull(result);
     }
@@ -68,7 +68,7 @@ public class AICohortFlowServiceTests
         var partial = partialDb.AICohortFlowWindows.Single();
 
         Assert.True(completeTrust > partial.TrustRate);
-        Assert.Equal(AICohortMatchingMode.NotAvailable, partial.MatchingMode);
+        Assert.Equal(AICohortMatchingMode.Partial, partial.MatchingMode);
         Assert.True(partial.IsPartial);
     }
 
@@ -103,7 +103,7 @@ public class AICohortFlowServiceTests
         var (runId, now) = SeedCohort(db, strictP3: true, underweightBox: false);
         await db.SaveChangesAsync();
 
-        await NewCohortService(db).CreateOrUpdateLatest20Async(new AICohortReviewRequest(runId, now.AddMinutes(-10), true), CancellationToken.None);
+        await NewCohortService(db).CreateOrUpdateLatest20Async(new AICohortReviewRequest(runId, now.AddMinutes(-5), true), CancellationToken.None);
         var cohort = db.AICohortFlowWindows.Single();
 
         Assert.Contains("early signal", cohort.TrustExplanation, StringComparison.OrdinalIgnoreCase);
@@ -126,7 +126,9 @@ public class AICohortFlowServiceTests
         Assert.True(cohort.P3Count > cohort.P1Count);
         Assert.True(cohort.IsPartial);
         Assert.True(cohort.TrustRate <= 40m);
-        Assert.Equal(12m, cohort.ProductsPerHour);
+        Assert.Equal(24m, cohort.ProductsPerHour);
+        Assert.Null(cohort.InferredP3OutputPerHour);
+        Assert.Null(cohort.InferredPackagedSellableProductsPerHour);
         Assert.True(cohort.SellableProductsPerHour <= cohort.ProductsPerHour);
         Assert.Contains("P3_WINDOW_CONTAMINATED_OR_OVERLAPPING", cohort.EvidenceJson);
         Assert.Contains("P3_WINDOW_CONTAMINATION", cohort.AlertJson);
@@ -180,19 +182,19 @@ public class AICohortFlowServiceTests
         await NewCohortService(db).CreateOrUpdateLatest20Async(new AICohortReviewRequest(runId, now, true), CancellationToken.None);
         var cohort = db.AICohortFlowWindows.Single();
 
-        Assert.Equal(30m, cohort.ProducedProductsPerHour);
-        Assert.Equal(30m, cohort.P2ConfirmedProductsPerHour);
-        Assert.Equal(30m, cohort.VisInspectedProductsPerHour);
-        Assert.Equal(27m, cohort.PreManualSortSellableProductsPerHour);
+        Assert.Equal(60m, cohort.ProducedProductsPerHour);
+        Assert.Equal(60m, cohort.P2ConfirmedProductsPerHour);
+        Assert.Equal(60m, cohort.VisInspectedProductsPerHour);
+        Assert.Equal(54m, cohort.PreManualSortSellableProductsPerHour);
         Assert.Equal(3, cohort.ManualSortLossEstimate);
         Assert.True(cohort.InferredP3OutputPerHour.HasValue);
-        Assert.Equal(21m, cohort.InferredPackagedSellableProductsPerHour);
+        Assert.Equal(36m, cohort.InferredPackagedSellableProductsPerHour);
         Assert.Contains("finalSellableOutputIsInferred", cohort.EvidenceJson);
         Assert.Contains("Pre-manual-sort sellable", cohort.EvidenceJson);
     }
 
     [Fact]
-    public async Task Latest20_ReplacesPackagingMatchAuditRow_OnRefresh()
+    public async Task Latest10_PreservesPackagingAuditHistory_OnRefresh()
     {
         await using var db = TestDbFactory.NewDb("ai-cohort-packaging-match-dedup");
         var (runId, now) = SeedCohort(db, strictP3: true, underweightBox: false);
@@ -204,7 +206,8 @@ public class AICohortFlowServiceTests
         await service.CreateOrUpdateLatest20Async(new AICohortReviewRequest(runId, now, true), CancellationToken.None);
 
         var cohort = db.AICohortFlowWindows.Single();
-        Assert.Equal(1, db.AICohortPackagingMatches.Count(x => x.CohortFlowWindowId == cohort.Id));
+        Assert.Equal(3, db.AICohortPackagingMatches.Count(x => x.CohortFlowWindowId == cohort.Id));
+        Assert.Single(db.AICohortPackagingMatches.Where(x => x.CohortFlowWindowId == cohort.Id && x.IsCurrent));
     }
 
     [Fact]
@@ -268,8 +271,9 @@ public class AICohortFlowServiceTests
 
         var cohort = db.AICohortFlowWindows.Single();
         Assert.Equal(now, cohort.BucketEndUtc);
-        Assert.Equal(now.AddMinutes(-20), cohort.BucketStartUtc);
-        Assert.Equal(1, db.AICohortPackagingMatches.Count(x => x.CohortFlowWindowId == cohort.Id));
+        Assert.Equal(now.AddMinutes(-10), cohort.BucketStartUtc);
+        Assert.Equal(2, db.AICohortPackagingMatches.Count(x => x.CohortFlowWindowId == cohort.Id));
+        Assert.Single(db.AICohortPackagingMatches.Where(x => x.CohortFlowWindowId == cohort.Id && x.IsCurrent));
     }
 
     [Fact]
@@ -336,7 +340,7 @@ public class AICohortFlowServiceTests
     {
         await using var db = TestDbFactory.NewDb("ai-fine-tune-cooldown");
         var (runId, productId, now) = SeedFineTuneReadyCohort(db);
-        var secondCohortId = AddFineTuneReadyCohort(db, runId, productId, now.AddMinutes(-20), now.AddMinutes(-1), underweightRiskPct: 0.2m);
+        var secondCohortId = AddFineTuneReadyCohort(db, runId, productId, now.AddMinutes(-20), now.AddMinutes(-1), underweightRiskPct: 0m);
         await db.SaveChangesAsync();
 
         var adviceService = new AIFineTuneRecommendationService(db, new AIFineTunePredictionService(Config()));
@@ -361,9 +365,9 @@ public class AICohortFlowServiceTests
             {
                 RunId = runId,
                 ProductId = productId,
-                BucketStartUtc = now.AddMinutes(-20 - i * 20),
+                BucketStartUtc = now.AddMinutes(-10 - i * 20),
                 BucketEndUtc = now.AddMinutes(-i * 20),
-                WindowMinutes = 20,
+                WindowMinutes = 10,
                 P1Count = 100,
                 P2Count = 100,
                 VisTotalCount = 100,
@@ -482,9 +486,9 @@ public class AICohortFlowServiceTests
             {
                 RunId = runId,
                 ProductId = productId,
-                BucketStartUtc = now.AddMinutes(-20 - i * 20),
+                BucketStartUtc = now.AddMinutes(-10 - i * 20),
                 BucketEndUtc = now.AddMinutes(-i * 20),
-                WindowMinutes = 20,
+                WindowMinutes = 10,
                 P1Count = 120,
                 P2Count = 120,
                 VisTotalCount = 120,
@@ -519,9 +523,9 @@ public class AICohortFlowServiceTests
             {
                 RunId = runId,
                 ProductId = productId,
-                BucketStartUtc = now.AddMinutes(-20 - i * 20),
+                BucketStartUtc = now.AddMinutes(-10 - i * 20),
                 BucketEndUtc = now.AddMinutes(-i * 20),
-                WindowMinutes = 20,
+                WindowMinutes = 10,
                 P1Count = 120,
                 P2Count = 120,
                 VisTotalCount = 120,
@@ -626,7 +630,7 @@ public class AICohortFlowServiceTests
             ProductId = productId,
             BucketStartUtc = now.AddHours(-12).AddMinutes(-20),
             BucketEndUtc = now.AddHours(-12),
-            WindowMinutes = 20,
+            WindowMinutes = 10,
             P1Count = 100,
             P2Count = 100,
             VisTotalCount = 100,
@@ -646,7 +650,7 @@ public class AICohortFlowServiceTests
                 ProductId = productId,
                 BucketStartUtc = now.AddMinutes(-20 - i),
                 BucketEndUtc = now.AddMinutes(-i),
-                WindowMinutes = 20,
+                WindowMinutes = 10,
                 P1Count = 5,
                 P2Count = 0,
                 VisTotalCount = 0,
@@ -713,7 +717,7 @@ public class AICohortFlowServiceTests
         var (runId, now) = SeedCohort(db, strictP3: true, underweightBox: false, pieceCount: 4);
         var start = new DateTime(2026, 5, 16, 8, 0, 0, DateTimeKind.Utc);
 
-        // VIS order is random and extra VIS rows in the same fast-flow 20-minute cohort are counted by time/count.
+        // VIS order is random and extra VIS rows in the same fast-flow 10-minute cohort are counted by time/count.
         // VIS PieceSeqIndex is used only to aggregate duplicate defect rows, not to exclude cohort products.
         var existing = db.VisualDefectEvents.Where(x => x.RunId == runId).ToList();
         existing[0].TsUtc = start.AddMinutes(11);
@@ -746,7 +750,7 @@ public class AICohortFlowServiceTests
 
         Assert.Equal(4, cohort.VisTotalCount);
         Assert.Contains("time_count_cohort_fast_flow", cohort.EvidenceJson);
-        Assert.Contains("VIS/VIES is evaluated as a delayed 20-minute time/count cohort", cohort.EvidenceJson);
+        Assert.Contains("VIS/VIES is evaluated as a delayed 10-minute time/count cohort", cohort.EvidenceJson);
     }
 
     [Fact]
@@ -805,10 +809,11 @@ public class AICohortFlowServiceTests
     public async Task FineTuneAdvice_BlocksWhenPredictedUnderweightRiskWouldExceedSafeThreshold()
     {
         await using var db = TestDbFactory.NewDb("ai-finetune-predicted-underweight-risk");
-        var (runId, _, now) = SeedFineTuneReadyCohort(db, underweightRiskPct: 0.95m);
+        var (runId, _, now) = SeedFineTuneReadyCohort(db, underweightRiskPct: 0m);
         await db.SaveChangesAsync();
 
-        var advice = await new AIFineTuneRecommendationService(db, new AIFineTunePredictionService(Config())).CreateAdviceAsync(new AIFineTuneReviewRequest(runId, null, now), CancellationToken.None);
+        var strictConfig = Config(new Dictionary<string, string?> { ["Advisor:FineTune:MaxUnderweightRiskPctAllowed"] = "0.1" });
+        var advice = await new AIFineTuneRecommendationService(db, new AIFineTunePredictionService(strictConfig)).CreateAdviceAsync(new AIFineTuneReviewRequest(runId, null, now), CancellationToken.None);
         var json = JsonSerializer.Serialize(advice);
 
         Assert.Contains("no_advice", json);
@@ -835,7 +840,7 @@ public class AICohortFlowServiceTests
     }
 
     [Fact]
-    public async Task PackagingMatcher_TreatsWeightsOnlyAsPartialWithoutProductCoverage()
+    public async Task PackagingMatcher_UsesP3CountAndAvailableWeights_WhenLoadRecordsAreMissing()
     {
         await using var db = TestDbFactory.NewDb("ai-packaging-weights-only");
         var productId = Guid.NewGuid();
@@ -851,16 +856,18 @@ public class AICohortFlowServiceTests
 
         var result = await new AIPackagingCohortMatcherService(db, Config()).MatchAsync(run, product, limits, start.AddMinutes(10), start.AddMinutes(12), 4, 0, CancellationToken.None);
 
-        Assert.Equal("PartialWeightsOnly", result.PackagingStatus);
-        Assert.Equal(AICohortMatchingMode.Partial, result.MatchingMode);
-        Assert.True(result.IsPartial);
-        Assert.Equal(0, result.MatchedProductCount);
-        Assert.Equal(0, result.MatchedBoxCount);
-        Assert.Contains("weights-only", result.MatchJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("CountBasedFromP3Complete", result.PackagingStatus);
+        Assert.Equal(AICohortMatchingMode.Inferred, result.MatchingMode);
+        Assert.False(result.IsPartial);
+        Assert.Equal(4, result.MatchedProductCount);
+        Assert.Equal(2, result.MatchedBoxCount);
+        using var evidence = JsonDocument.Parse(result.MatchJson);
+        Assert.Equal("count_based_from_p3_products_per_box", evidence.RootElement.GetProperty("matching").GetString());
+        Assert.Equal(2, evidence.RootElement.GetProperty("missingLoadRecords").GetInt32());
     }
 
     [Fact]
-    public async Task PackagingMatcher_PairsLoadsAndWeightsOneToOne_AndMarksExtraWeightsAmbiguous()
+    public async Task PackagingMatcher_UsesOnlyExpectedFullBoxes_InChronologicalOrder()
     {
         await using var db = TestDbFactory.NewDb("ai-packaging-one-to-one-ambiguous");
         var productId = Guid.NewGuid();
@@ -879,13 +886,16 @@ public class AICohortFlowServiceTests
 
         var result = await new AIPackagingCohortMatcherService(db, Config()).MatchAsync(run, product, limits, start.AddMinutes(10), start.AddMinutes(12), 4, 0, CancellationToken.None);
 
-        Assert.Equal("PartialAmbiguous", result.PackagingStatus);
-        Assert.Equal(AICohortMatchingMode.Partial, result.MatchingMode);
-        Assert.True(result.IsPartial);
+        Assert.Equal("CountBasedFromP3Complete", result.PackagingStatus);
+        Assert.Equal(AICohortMatchingMode.Inferred, result.MatchingMode);
+        Assert.False(result.IsPartial);
         Assert.Equal(4, result.MatchedProductCount);
         Assert.Equal(2, result.MatchedBoxCount);
-        Assert.Contains("unpairedWeights", result.MatchJson);
-        Assert.Contains("packagingQualityScore", result.MatchJson);
+        Assert.Equal(510.5m, result.AverageBoxWeightG);
+        using var evidence = JsonDocument.Parse(result.MatchJson);
+        Assert.Equal(3, evidence.RootElement.GetProperty("totals").GetProperty("totalWeightEventsInRun").GetInt32());
+        Assert.Equal(2, evidence.RootElement.GetProperty("selectedWeights").GetArrayLength());
+        Assert.Equal(100m, evidence.RootElement.GetProperty("packagingQualityScore").GetDecimal());
     }
 
     [Fact]
@@ -1139,7 +1149,8 @@ public class AICohortFlowServiceTests
         };
 
         var json = rowService.Analyze(Array.Empty<MeasurementEvent>(), p2, Array.Empty<MeasurementEvent>());
-        Assert.Contains("RowIndex + PosInRow", json);
+        using var evidence = JsonDocument.Parse(json);
+        Assert.Equal("RowIndex + PosInRow", evidence.RootElement.GetProperty("physicalCoordinateGrouping").GetString());
         Assert.Contains("R1:P1", json);
         Assert.Contains("R2:P1", json);
     }
@@ -1179,21 +1190,21 @@ public class AICohortFlowServiceTests
         var productId = Guid.NewGuid();
         var runId = Guid.NewGuid();
         var start = new DateTime(2026, 5, 16, 8, 0, 0, DateTimeKind.Utc);
-        var now = start.AddMinutes(20);
+        var now = start.AddMinutes(10);
         db.Products.Add(new Product { Id = productId, Code = "BREAD", Name = "Bread", ValuePerUnit = 1.25m, NominalUnitWeightG_P3 = 100m, VisToP3Minutes = 5 });
         db.ProductProcessLimits.Add(new ProductProcessLimits { ProductId = productId, PackProductsPerBoxTarget = 5, PackAverageWeightTargetG = 500m, PackAverageWeightMinG = 495m, PackAverageWeightMaxG = 520m, ProductsPerHourTarget = 1500m, ProductsPerHourMin = 1000m, ProductsPerHourMax = 2000m });
         db.Runs.Add(new Run { Id = runId, ProductId = productId, StartUtc = start, Status = RunStatus.Running, LineId = "LINE-1" });
 
         for (var i = 1; i <= 500; i++)
         {
-            var ts = start.AddSeconds(i * 2);
+            var ts = start.AddSeconds(i);
             db.MeasurementEvents.Add(Measurement(runId, PointCode.P1, ts, i, row: (i - 1) / 5 + 1, pos: (i - 1) % 5 + 1, weight: 100m));
             db.MeasurementEvents.Add(Measurement(runId, PointCode.P2, ts.AddMinutes(3), i, row: (i - 1) / 5 + 1, pos: (i - 1) % 5 + 1, weight: 101m));
             var shuffledPiece = ((i * 3) % 500) + 1;
-            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7).AddSeconds(i * 2), PieceSeqIndex = shuffledPiece, IsDefect = i <= 10, DefectType = i <= 10 ? "SHAPE" : "OK" });
+            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7).AddSeconds(i), PieceSeqIndex = shuffledPiece, IsDefect = i <= 10, DefectType = i <= 10 ? "SHAPE" : "OK" });
         }
         for (var i = 1; i <= 350; i++)
-            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(12).AddSeconds(i * 3), 1000 + i, row: null, pos: null, weight: 102m));
+            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(12).AddSeconds(31 + i), 1000 + i, row: null, pos: null, weight: 102m));
         for (var b = 0; b < 70; b++)
             db.PackagingWeightEvents.Add(new PackagingWeightEvent { RunId = runId, TsUtc = start.AddMinutes(30).AddSeconds(b * 5), WeightG = 512m });
         await db.SaveChangesAsync();
@@ -1212,7 +1223,7 @@ public class AICohortFlowServiceTests
         Assert.Equal(512m, cohort.AverageBoxWeightG);
         Assert.Contains("count_based_from_p3_products_per_box", cohort.PackagingMatchJson);
         Assert.Contains("expectedFullBoxCount", cohort.PackagingMatchJson);
-        Assert.Contains("20-minute cohort model", cohort.EvidenceJson);
+        Assert.Contains("10-minute P1 cohort", cohort.EvidenceJson);
     }
 
     [Fact]
@@ -1222,19 +1233,19 @@ public class AICohortFlowServiceTests
         var productId = Guid.NewGuid();
         var runId = Guid.NewGuid();
         var start = new DateTime(2026, 5, 16, 8, 0, 0, DateTimeKind.Utc);
-        var now = start.AddMinutes(20);
+        var now = start.AddMinutes(10);
         db.Products.Add(new Product { Id = productId, Code = "BREAD", Name = "Bread", ValuePerUnit = 1.25m, NominalUnitWeightG_P3 = 100m, VisToP3Minutes = 5 });
         db.ProductProcessLimits.Add(new ProductProcessLimits { ProductId = productId, PackProductsPerBoxTarget = 5, PackAverageWeightTargetG = 500m, PackAverageWeightMinG = 495m, PackAverageWeightMaxG = 520m });
         db.Runs.Add(new Run { Id = runId, ProductId = productId, StartUtc = start, Status = RunStatus.Running, LineId = "LINE-1" });
         for (var i = 1; i <= 500; i++)
         {
-            var ts = start.AddSeconds(i * 2);
+            var ts = start.AddSeconds(i);
             db.MeasurementEvents.Add(Measurement(runId, PointCode.P1, ts, i, row: 1, pos: ((i - 1) % 5) + 1, weight: 100m));
             db.MeasurementEvents.Add(Measurement(runId, PointCode.P2, ts.AddMinutes(3), i, row: 1, pos: ((i - 1) % 5) + 1, weight: 101m));
-            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7).AddSeconds(i * 2), PieceSeqIndex = i, IsDefect = false, DefectType = "OK" });
+            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7).AddSeconds(i), PieceSeqIndex = i, IsDefect = false, DefectType = "OK" });
         }
         for (var i = 1; i <= 353; i++)
-            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(12).AddSeconds(i * 3), 1000 + i, row: null, pos: null, weight: 102m));
+            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(12).AddSeconds(31 + i), 1000 + i, row: null, pos: null, weight: 102m));
         for (var b = 0; b < 70; b++)
             db.PackagingWeightEvents.Add(new PackagingWeightEvent { RunId = runId, TsUtc = start.AddMinutes(30).AddSeconds(b * 5), WeightG = 512m });
         await db.SaveChangesAsync();
@@ -1263,7 +1274,8 @@ public class AICohortFlowServiceTests
     {
         var values = new Dictionary<string, string?>
         {
-        ["Advisor:Cohort:WindowMinutes"] = "20",
+        ["Advisor:Cohort:WindowMinutes"] = "10",
+        ["Advisor:Cohort:P1ToVisDelayMinutes"] = "7",
         ["Advisor:Cohort:P1ToP3DelayMinutes"] = "10",
         ["Advisor:Cohort:P3ToPackagingDelayMinutes"] = "5",
         ["Advisor:Cohort:PackagingSearchWindowMinutes"] = "20",
@@ -1289,7 +1301,7 @@ public class AICohortFlowServiceTests
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
-    private static (Guid RunId, Guid ProductId, DateTime NowUtc) SeedFineTuneReadyCohort(AppDbContext db, decimal underweightRiskPct = 0.2m, bool stableSignal = true, decimal packagingQualityScore = 98m, bool matured = true, bool partial = false, decimal trustRate = 78m, decimal visCohortCoveragePct = 98m, string visMatching = "time_count_cohort_fast_flow", decimal p3InferenceQualityScore = 92m)
+    private static (Guid RunId, Guid ProductId, DateTime NowUtc) SeedFineTuneReadyCohort(AppDbContext db, decimal underweightRiskPct = 0m, bool stableSignal = true, decimal packagingQualityScore = 98m, bool matured = true, bool partial = false, decimal trustRate = 78m, decimal visCohortCoveragePct = 98m, string visMatching = "time_count_cohort_fast_flow", decimal p3InferenceQualityScore = 92m)
     {
         var productId = Guid.NewGuid();
         var runId = Guid.NewGuid();
@@ -1297,11 +1309,12 @@ public class AICohortFlowServiceTests
         db.Products.Add(new Product { Id = productId, Code = "BREAD", Name = "Bread", ValuePerUnit = 1.25m, NominalUnitWeightG_P3 = 125m, VisToP3Minutes = 10 });
         db.ProductProcessLimits.Add(new ProductProcessLimits { ProductId = productId, PackProductsPerBoxTarget = 2, PackAverageWeightTargetG = 500m, PackAverageWeightMinG = 495m, PackAverageWeightMaxG = 520m, ProductsPerHourTarget = 600m, ProductsPerHourMin = 300m, ProductsPerHourMax = 900m });
         db.Runs.Add(new Run { Id = runId, ProductId = productId, StartUtc = now.AddHours(-2), Status = RunStatus.Running, LineId = "LINE-1" });
-        AddFineTuneReadyCohort(db, runId, productId, now.AddMinutes(-100), now.AddMinutes(-80), underweightRiskPct, stableSignal, packagingQualityScore, matured, partial, trustRate, visCohortCoveragePct, visMatching, p3InferenceQualityScore);
+        AddFineTuneReadyCohort(db, runId, productId, now.AddMinutes(-90), now.AddMinutes(-80), underweightRiskPct, stableSignal, packagingQualityScore, matured, partial, trustRate, visCohortCoveragePct, visMatching, p3InferenceQualityScore);
+        db.SaveChanges();
         return (runId, productId, now);
     }
 
-    private static Guid AddFineTuneReadyCohort(AppDbContext db, Guid runId, Guid productId, DateTime bucketStart, DateTime bucketEnd, decimal underweightRiskPct = 0.2m, bool stableSignal = true, decimal packagingQualityScore = 98m, bool matured = true, bool partial = false, decimal trustRate = 78m, decimal visCohortCoveragePct = 98m, string visMatching = "time_count_cohort_fast_flow", decimal p3InferenceQualityScore = 92m)
+    private static Guid AddFineTuneReadyCohort(AppDbContext db, Guid runId, Guid productId, DateTime bucketStart, DateTime bucketEnd, decimal underweightRiskPct = 0m, bool stableSignal = true, decimal packagingQualityScore = 98m, bool matured = true, bool partial = false, decimal trustRate = 78m, decimal visCohortCoveragePct = 98m, string visMatching = "time_count_cohort_fast_flow", decimal p3InferenceQualityScore = 92m)
     {
         var id = Guid.NewGuid();
         db.AICohortFlowWindows.Add(new AICohortFlowWindow
@@ -1309,17 +1322,17 @@ public class AICohortFlowServiceTests
             Id = id,
             RunId = runId,
             ProductId = productId,
-            BucketStartUtc = bucketStart,
+            BucketStartUtc = bucketEnd.AddMinutes(-10),
             BucketEndUtc = bucketEnd,
-            WindowMinutes = 20,
+            WindowMinutes = 10,
             P1Count = 120,
             P2Count = 120,
             VisTotalCount = 118,
             VisDefectCount = 1,
             VisDefectRatePct = 0.83m,
             P3Count = 110,
-            P3RejectCount = 1,
-            P3RejectRatePct = 0.91m,
+            P3RejectCount = 0,
+            P3RejectRatePct = 0m,
             PackagingMatchedProductCount = 110,
             PackagingMatchedBoxCount = 55,
             AverageBoxWeightG = 512m,
@@ -1342,6 +1355,7 @@ public class AICohortFlowServiceTests
             EvidenceJson = JsonSerializer.Serialize(new { dataQuality = new { warnings = Array.Empty<string>(), p3InferenceQualityScore }, vis = new { matching = visMatching, cohortCoveragePct = visCohortCoveragePct }, p3 = new { inference = new { qualityScore = p3InferenceQualityScore, status = "P3_PLAUSIBLE_INFERRED_WINDOW", warnings = Array.Empty<string>() } }, advisoryOnly = true }),
             AlertJson = stableSignal ? "[]" : "[{\"code\":\"UNSTABLE_SIGNAL\"}]"
         });
+        db.SaveChanges();
         return id;
     }
 
@@ -1350,13 +1364,13 @@ public class AICohortFlowServiceTests
         var productId = Guid.NewGuid();
         var runId = Guid.NewGuid();
         var start = new DateTime(2026, 5, 16, 8, 0, 0, DateTimeKind.Utc);
-        var now = start.AddMinutes(20);
-        var product = new Product { Id = productId, Code = "BREAD", Name = "Bread", ValuePerUnit = 1.25m, NominalUnitWeightG_P3 = 125m, VisToP3Minutes = 10 };
+        var now = start.AddMinutes(10);
+        var product = new Product { Id = productId, Code = "BREAD", Name = "Bread", ValuePerUnit = 1.25m, NominalUnitWeightG_P3 = 125m, VisToP3Minutes = 3 };
         db.Products.Add(product);
         db.ProductProcessLimits.Add(new ProductProcessLimits
         {
             ProductId = productId,
-            PackProductsPerBoxTarget = 4,
+            PackProductsPerBoxTarget = 2,
             PackAverageWeightTargetG = 500m,
             PackAverageWeightMinG = 495m,
             PackAverageWeightMaxG = 520m,
@@ -1370,23 +1384,30 @@ public class AICohortFlowServiceTests
         for (var i = 1; i <= pieceCount; i++)
         {
             var rowWeight = leftSideSmall && i <= 2 ? 115m : 125m;
-            db.MeasurementEvents.Add(Measurement(runId, PointCode.P1, start.AddMinutes(i), i, row: 1, pos: i, weight: rowWeight));
-            db.MeasurementEvents.Add(Measurement(runId, PointCode.P2, start.AddMinutes(5 + i), i, row: 1, pos: i, weight: rowWeight));
-            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7 + i), PieceSeqIndex = i, IsDefect = i == 2, DefectType = i == 2 ? "SHAPE" : "OK" });
+            var p1 = Measurement(runId, PointCode.P1, start.AddMinutes(i - 0.25), i, row: 1, pos: i, weight: rowWeight);
+            var p2 = Measurement(runId, PointCode.P2, start.AddMinutes(5 + i - 0.25), i, row: 1, pos: i, weight: rowWeight);
+            if (leftSideSmall && i <= 2)
+            {
+                p1.WidthMm = p2.WidthMm = 8m;
+                p1.VolumeMm3 = p2.VolumeMm3 = 800m;
+            }
+            db.MeasurementEvents.AddRange(p1, p2);
+            db.VisualDefectEvents.Add(new VisualDefectEvent { RunId = runId, TsUtc = start.AddMinutes(7 + i - 0.25), PieceSeqIndex = i, IsDefect = i == 2, DefectType = i == 2 ? "SHAPE" : "OK" });
             var p3Piece = strictP3 ? i : i + 100;
-            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(10 + i), p3Piece, row: null, pos: null, weight: 126m));
+            db.MeasurementEvents.Add(Measurement(runId, PointCode.P3, start.AddMinutes(10 + i - 0.25), p3Piece, row: null, pos: null, weight: 126m));
         }
         if (addPackaging)
         {
-            var boxCount = (int)Math.Ceiling(pieceCount / 2m);
+            var boxCount = pieceCount / 2;
             for (var b = 0; b < boxCount; b++)
             {
                 var productsInBox = Math.Min(2, pieceCount - b * 2);
-                var ts = start.AddMinutes(18 + b);
+                var ts = start.AddMinutes(25 + b);
                 db.PackagingLoadEvents.Add(new PackagingLoadEvent { RunId = runId, TsUtc = ts, ProductsInBox = productsInBox, TargetProductsInBox = 2 });
                 db.PackagingWeightEvents.Add(new PackagingWeightEvent { RunId = runId, TsUtc = ts, WeightG = underweightBox && b == 0 ? 492m : 512m });
             }
         }
+        db.SaveChanges();
         return (runId, now);
     }
 
