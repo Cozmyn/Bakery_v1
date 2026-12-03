@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -9,9 +10,11 @@ using Microsoft.Extensions.Options;
 
 namespace Bakery.Api.Services;
 
+public sealed record PendingIngestBatch(IndustrialAcquisitionIngestRequest Request, TaskCompletionSource<bool> Persisted);
+
 public sealed class AcquisitionIngestWriter
 {
-    private readonly Channel<IndustrialAcquisitionIngestRequest> _channel;
+    private readonly Channel<PendingIngestBatch> _channel;
     private readonly IndustrialAcquisitionOptions _options;
     private readonly ILogger<AcquisitionIngestWriter> _logger;
     private long _queueDepth;
@@ -23,13 +26,12 @@ public sealed class AcquisitionIngestWriter
     private DateTime? _lastWrittenUtc;
     private DateTime? _lastDeadLetterUtc;
     private string? _lastError;
-    private readonly ConcurrentDictionary<Guid, DateTime> _recentBatchIds = new();
 
     public AcquisitionIngestWriter(IOptions<IndustrialAcquisitionOptions> options, ILogger<AcquisitionIngestWriter> logger)
     {
         _options = options.Value;
         _logger = logger;
-        _channel = Channel.CreateBounded<IndustrialAcquisitionIngestRequest>(new BoundedChannelOptions(Math.Max(1, _options.IngestQueueCapacity))
+        _channel = Channel.CreateBounded<PendingIngestBatch>(new BoundedChannelOptions(Math.Max(1, _options.IngestQueueCapacity))
         {
             SingleReader = true,
             SingleWriter = false,
@@ -37,7 +39,7 @@ public sealed class AcquisitionIngestWriter
         });
     }
 
-    public ChannelReader<IndustrialAcquisitionIngestRequest> Reader => _channel.Reader;
+    public ChannelReader<PendingIngestBatch> Reader => _channel.Reader;
 
     public async ValueTask<AcquisitionIngestAcceptedResult> EnqueueAsync(IndustrialAcquisitionIngestRequest request, CancellationToken cancellationToken)
     {
@@ -49,34 +51,43 @@ public sealed class AcquisitionIngestWriter
             return new AcquisitionIngestAcceptedResult(false, request.BatchId, validation, QueueDepth, _options.IngestQueueCapacity, CountItems(request));
         }
 
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new PendingIngestBatch(request, completion);
         try
         {
-            PruneRecentBatchIds();
-            if (!_recentBatchIds.TryAdd(request.BatchId, DateTime.UtcNow))
+            Interlocked.Increment(ref _queueDepth);
+            try
             {
-                Interlocked.Increment(ref _rejectedBatches);
-                _lastError = $"Duplicate or replayed ingest BatchId '{request.BatchId}' was rejected.";
-                return new AcquisitionIngestAcceptedResult(false, request.BatchId, _lastError, QueueDepth, _options.IngestQueueCapacity, CountItems(request));
+                await _channel.Writer.WriteAsync(pending, cancellationToken);
+            }
+            catch
+            {
+                MarkDequeued();
+                throw;
             }
 
-            await _channel.Writer.WriteAsync(request, cancellationToken);
-            Interlocked.Increment(ref _queueDepth);
+            // Do not acknowledge a volatile queue entry. A cancelled HTTP request may
+            // still commit; the receipt makes a later retransmission idempotent.
+            if (!await completion.Task.WaitAsync(cancellationToken))
+            {
+                Interlocked.Increment(ref _rejectedBatches);
+                return new AcquisitionIngestAcceptedResult(false, request.BatchId, "Persistence failed; retry the same BatchId.", QueueDepth, _options.IngestQueueCapacity, CountItems(request), true);
+            }
+
             Interlocked.Increment(ref _acceptedBatches);
             _lastAcceptedUtc = DateTime.UtcNow;
-            return new AcquisitionIngestAcceptedResult(true, request.BatchId, "Ingest batch accepted for bounded background persistence.", QueueDepth, _options.IngestQueueCapacity, CountItems(request));
+            return new AcquisitionIngestAcceptedResult(true, request.BatchId, "Ingest batch committed to PostgreSQL.", QueueDepth, _options.IngestQueueCapacity, CountItems(request));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            Interlocked.Increment(ref _rejectedBatches);
-            _lastError = "Request cancelled before the ingest batch could be queued.";
             throw;
         }
         catch (Exception ex)
         {
             Interlocked.Increment(ref _rejectedBatches);
-            _lastError = ex.Message;
-            _logger.LogError(ex, "Failed to enqueue industrial acquisition ingest batch {BatchId}", request.BatchId);
-            return new AcquisitionIngestAcceptedResult(false, request.BatchId, "Ingest queue rejected the batch.", QueueDepth, _options.IngestQueueCapacity, CountItems(request));
+            _lastError = "Ingest persistence unavailable.";
+            _logger.LogError(ex, "Failed to persist industrial acquisition ingest batch {BatchId}", request.BatchId);
+            return new AcquisitionIngestAcceptedResult(false, request.BatchId, "Persistence unavailable; retry the same BatchId.", QueueDepth, _options.IngestQueueCapacity, CountItems(request), true);
         }
     }
 
@@ -186,18 +197,6 @@ public sealed class AcquisitionIngestWriter
         return null;
     }
 
-    private void PruneRecentBatchIds()
-    {
-        var cutoff = DateTime.UtcNow.AddMinutes(-20);
-        foreach (var item in _recentBatchIds)
-        {
-            if (item.Value < cutoff)
-            {
-                _recentBatchIds.TryRemove(item.Key, out _);
-            }
-        }
-    }
-
     private static int CountItems(IndustrialAcquisitionIngestRequest request)
     {
         return request.Devices.Count +
@@ -231,8 +230,9 @@ public sealed class AcquisitionIngestBackgroundService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var request in _writer.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var pending in _writer.Reader.ReadAllAsync(stoppingToken))
         {
+            var request = pending.Request;
             _writer.MarkDequeued();
             try
             {
@@ -240,6 +240,7 @@ public sealed class AcquisitionIngestBackgroundService : BackgroundService
                 var repository = scope.ServiceProvider.GetRequiredService<AcquisitionIngestRepository>();
                 var result = await repository.WriteAsync(request, stoppingToken);
                 _writer.MarkWritten();
+                pending.Persisted.TrySetResult(true);
                 _logger.LogInformation(
                     "Persisted industrial acquisition ingest batch {BatchId}: devices={Devices} encoders={Encoders} configs={Configs} beltCalibrations={BeltCalibrations} health={Health} metrics={Metrics} measurements={Measurements} visual={Visual} encoderEvents={EncoderEvents} rawRefs={RawRefs}",
                     result.BatchId,
@@ -256,10 +257,12 @@ public sealed class AcquisitionIngestBackgroundService : BackgroundService
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
+                pending.Persisted.TrySetCanceled(stoppingToken);
                 throw;
             }
             catch (Exception ex)
             {
+                pending.Persisted.TrySetResult(false);
                 _writer.MarkDeadLettered(ex.Message);
                 _logger.LogError(ex, "Industrial acquisition ingest batch {BatchId} failed and will be dead-lettered if the database is available.", request.BatchId);
 
@@ -305,6 +308,27 @@ public sealed class AcquisitionIngestRepository
         var rawRefs = 0;
 
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
+
+        // A regular PostgreSQL table can enforce uniqueness without a time dimension.
+        // The receipt and events commit atomically; retries never acknowledge missing data.
+        var payloadHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request, JsonOptions))));
+        var claimed = await _db.Database.ExecuteSqlInterpolatedAsync(
+            $@"INSERT INTO ""AcquisitionIngestReceipts"" (""BatchId"", ""EdgeNodeId"", ""PayloadHash"")
+               VALUES ({request.BatchId}, {request.EdgeNodeId}, {payloadHash}) ON CONFLICT (""BatchId"") DO NOTHING", ct);
+        if (claimed == 0)
+        {
+            var storedHash = await _db.Database.SqlQuery<string>(
+                $@"SELECT ""PayloadHash"" AS ""Value"" FROM ""AcquisitionIngestReceipts"" WHERE ""BatchId"" = {request.BatchId}")
+                .SingleAsync(ct);
+            if (!string.Equals(storedHash, payloadHash, StringComparison.Ordinal))
+                throw new InvalidOperationException("BatchId was reused for a different payload.");
+            await tx.CommitAsync(ct);
+            return new AcquisitionIngestWriteResult(request.BatchId, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        // Serialize industrial upserts across API replicas. Unique event-key claims
+        // additionally handle duplicate sequences within the same request.
+        await _db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('bakery-industrial-ingest'))", ct);
 
         foreach (var dto in request.Devices)
         {
@@ -606,10 +630,19 @@ public sealed class AcquisitionIngestRepository
         entity.UpdatedBy = request.EdgeNodeId;
     }
 
+    private async Task<bool> ClaimEventAsync(string kind, Guid runId, string device, long sequence, CancellationToken ct)
+    {
+        return await _db.Database.ExecuteSqlInterpolatedAsync(
+            $@"INSERT INTO ""AcquisitionEventKeys"" (""Kind"", ""RunId"", ""DeviceKey"", ""Sequence"")
+               VALUES ({kind}, {runId}, {device}, {sequence})
+               ON CONFLICT (""Kind"", ""RunId"", ""DeviceKey"", ""Sequence"") DO NOTHING", ct) == 1;
+    }
+
     private async Task<bool> AddMeasurementAsync(MeasurementEventIngestDto dto, IndustrialAcquisitionIngestRequest request, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(dto.DeviceKey) && dto.AcquisitionSequence.HasValue)
         {
+            if (!await ClaimEventAsync("measurement", dto.RunId, dto.DeviceKey!, dto.AcquisitionSequence.Value, ct)) return false;
             var exists = await _db.MeasurementEvents.AnyAsync(x => x.RunId == dto.RunId && x.DeviceKey == dto.DeviceKey && x.AcquisitionSequence == dto.AcquisitionSequence, ct);
             if (exists) return false;
         }
@@ -667,6 +700,7 @@ public sealed class AcquisitionIngestRepository
     {
         if (!string.IsNullOrWhiteSpace(dto.DeviceKey) && dto.InspectionSequence.HasValue)
         {
+            if (!await ClaimEventAsync("visual", dto.RunId, dto.DeviceKey!, dto.InspectionSequence.Value, ct)) return false;
             var exists = await _db.VisualDefectEvents.AnyAsync(x => x.RunId == dto.RunId && x.DeviceKey == dto.DeviceKey && x.InspectionSequence == dto.InspectionSequence, ct);
             if (exists) return false;
         }
@@ -706,6 +740,7 @@ public sealed class AcquisitionIngestRepository
     {
         if (!string.IsNullOrWhiteSpace(dto.EncoderId) && dto.Sequence.HasValue)
         {
+            if (!await ClaimEventAsync("encoder", dto.RunId, dto.EncoderId!, dto.Sequence.Value, ct)) return false;
             var exists = await _db.EncoderEvents.AnyAsync(x => x.RunId == dto.RunId && x.EncoderId == dto.EncoderId && x.Sequence == dto.Sequence, ct);
             if (exists) return false;
         }

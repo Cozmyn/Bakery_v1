@@ -171,12 +171,35 @@ WHERE table_schema = current_schema()
                 Assert.Equal(11L, (long)(await cmd.ExecuteScalarAsync() ?? 0L));
             }
 
+            // The new receipt and event registry are ordinary tables: their
+            // uniqueness is enforced even when a retransmitted timestamp changes.
+            await using (var keys = conn.CreateCommand())
+            {
+                keys.CommandText = @"SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema = 'public' AND table_name IN ('AcquisitionIngestReceipts','AcquisitionEventKeys');";
+                Assert.Equal(2L, (long)(await keys.ExecuteScalarAsync() ?? 0L));
+            }
+
             var productId = Guid.NewGuid();
             var runId = Guid.NewGuid();
             db.Products.Add(new Product { Id = productId, Code = "IT", Name = "Integration Test Bread", Source = "test" });
             db.Runs.Add(new Run { Id = runId, ProductId = productId, StartUtc = DateTime.UtcNow.AddMinutes(-30), Status = RunStatus.Running, Source = "test" });
             db.AIDeviationEvents.Add(NewDeviation(runId, productId, "active-dedupe-key"));
             await db.SaveChangesAsync();
+
+            var request = new IndustrialAcquisitionIngestRequest
+            {
+                BatchId = Guid.NewGuid(), EdgeNodeId = "integration-test", PublishedAtUtc = DateTime.UtcNow
+            };
+            var ingest = new AcquisitionIngestRepository(db, NullLogger<AcquisitionIngestRepository>.Instance);
+            await ingest.WriteAsync(request, CancellationToken.None);
+            await ingest.WriteAsync(request, CancellationToken.None);
+            await using (var receipt = conn.CreateCommand())
+            {
+                receipt.CommandText = @"SELECT COUNT(*) FROM ""AcquisitionIngestReceipts"" WHERE ""BatchId"" = @id";
+                receipt.Parameters.AddWithValue("id", request.BatchId);
+                Assert.Equal(1L, (long)(await receipt.ExecuteScalarAsync() ?? 0L));
+            }
 
             var cohortId = Guid.NewGuid();
             db.AICohortFeatureVectors.Add(new AICohortFeatureVector

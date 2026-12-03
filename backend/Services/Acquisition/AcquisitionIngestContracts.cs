@@ -250,7 +250,8 @@ public sealed record AcquisitionIngestAcceptedResult(
     string Message,
     int QueueDepth,
     int QueueCapacity,
-    int ItemCount);
+    int ItemCount,
+    bool Retryable = false);
 
 public sealed record AcquisitionIngestStatusDto(
     int QueueDepth,
