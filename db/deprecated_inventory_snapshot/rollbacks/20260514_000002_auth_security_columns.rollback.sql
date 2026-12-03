@@ -1,0 +1,11 @@
+-- Emergency rollback reference only.
+-- Production policy: prefer forward-fix migrations. Do not run this automatically.
+-- Dropping auth/security columns can destroy SSO/MFA/session recovery data.
+
+-- DROP INDEX IF EXISTS "IX_Users_ExternalProvider_Subject";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "PasswordChangedAtUtc";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "LastLoginAtUtc";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "MfaSecret";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "MfaEnabled";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "ExternalSubject";
+-- ALTER TABLE IF EXISTS "Users" DROP COLUMN IF EXISTS "ExternalProvider";

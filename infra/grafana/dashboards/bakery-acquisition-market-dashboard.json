@@ -1,0 +1,233 @@
+{
+  "title": "Bakery Industrial Acquisition Market Dashboard",
+  "tags": [
+    "bakery",
+    "industrial-acquisition",
+    "market"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Edge Device Running State",
+      "targets": [
+        {
+          "expr": "camera_state",
+          "legendFormat": "{{device_key}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 3
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ruler Profile Rate Hz",
+      "targets": [
+        {
+          "expr": "camera_profile_rate_hz{device_key=~\"P[123]_RULER\"}",
+          "legendFormat": "{{device_key}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "hertz"
+        }
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 9,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Dropped Frames / Missed Triggers",
+      "targets": [
+        {
+          "expr": "increase(camera_dropped_frames_total[5m])",
+          "legendFormat": "dropped {{device_key}}"
+        },
+        {
+          "expr": "increase(camera_missed_triggers_total[5m])",
+          "legendFormat": "missed {{device_key}}"
+        }
+      ],
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 9,
+        "h": 4
+      }
+    },
+    {
+      "type": "gauge",
+      "title": "Edge Backend Backlog",
+      "targets": [
+        {
+          "expr": "acquisition_edge_backlog_count",
+          "legendFormat": "backlog"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 250
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "gauge",
+      "title": "Raw Ring Buffer Fill",
+      "targets": [
+        {
+          "expr": "acquisition_raw_ring_buffer_fill_pct",
+          "legendFormat": "fill %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 85
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Valid Profile Counter by Ruler",
+      "targets": [
+        {
+          "expr": "camera_valid_profiles_total{deviceKey=~\"P1_RULER|P2_RULER|P3_RULER\"}",
+          "legendFormat": "{{deviceKey}} valid profiles"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 95
+              },
+              {
+                "color": "green",
+                "value": 98
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Camera State Gauge",
+      "targets": [
+        {
+          "expr": "camera_state",
+          "legendFormat": "{{deviceKey}}"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 5
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ingest Queue / Dead Letters",
+      "targets": [
+        {
+          "expr": "acquisition_edge_backlog_count",
+          "legendFormat": "edge backlog"
+        },
+        {
+          "expr": "acquisition_edge_deadletter_count",
+          "legendFormat": "edge dead letters"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 5
+      }
+    }
+  ]
+}

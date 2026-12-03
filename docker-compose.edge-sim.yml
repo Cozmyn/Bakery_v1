@@ -1,0 +1,36 @@
+# Optional simulator/non-hardware Edge service. Do not use this profile as proof of
+# real Ruler/Inspector integration. Production hardware Edge is installed on the Edge
+# PC as a Windows service with SICK SDK and NIC validation.
+services:
+  edge-sim:
+    profiles: ["edge-sim"]
+    build:
+      context: ./edge/Bakery.Acquisition.Edge
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8090
+      EdgeAcquisition__ProductionMode: "false"
+      EdgeAcquisition__HardwareRequired: "false"
+      EdgeAcquisition__RejectSimulatorMeasurements: "true"
+      EdgeAcquisition__Backend__Enabled: ${EDGE_BACKEND_ENABLED:-false}
+      EdgeAcquisition__Backend__Endpoint: ${EDGE_BACKEND_ENDPOINT:-http://backend:8080/acquisition/ingest}
+      EdgeAcquisition__Backend__ApiKeyHeaderName: ${EDGE_INGEST_HEADER_NAME:-X-Edge-Ingest-Key}
+      EdgeAcquisition__Backend__ApiKey: ${EDGE_INGEST_API_KEY:-CHANGE_ME_EDGE_INGEST_KEY_32CHARS_MIN}
+      EdgeAcquisition__RawRingBuffer__RootPath: /data/raw-ring
+    volumes:
+      - edge_raw_ring:/data/raw-ring
+    ports:
+      - "8090:8090"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8090/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  edge_raw_ring:

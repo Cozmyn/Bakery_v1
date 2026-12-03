@@ -1,0 +1,32 @@
+{$CADDY_SITE_ADDRESS:https://localhost:8443} {
+  tls {$CADDY_TLS_MODE:internal}
+  encode gzip zstd
+
+  header {
+    X-Content-Type-Options nosniff
+    X-Frame-Options DENY
+    Referrer-Policy no-referrer
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  }
+
+  @ops {
+    path /health* /metrics
+  }
+
+  handle @ops {
+    reverse_proxy backend:8080
+  }
+
+  @api {
+    path /auth* /admin* /alerts* /analytics* /audit* /batch-mix-sheet* /defect-types* /downtime-reasons* /industrial-reports* /ingredients* /live* /oee* /products* /prompts* /recipes* /reports* /runs* /simulator* /ai-advisor*
+  }
+
+  handle @api {
+    reverse_proxy backend:8080
+  }
+
+  handle {
+    reverse_proxy frontend:8080
+  }
+}

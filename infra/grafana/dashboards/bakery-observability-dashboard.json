@@ -1,0 +1,50 @@
+{
+  "title": "Bakery AI Advisor - Observability Starter",
+  "uid": "bakery-ai-advisor-observability",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "HTTP request rate",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(http_requests_received_total[5m])) by (code)", "legendFormat": "{{code}}" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP P95 latency",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, controller, action))", "legendFormat": "{{controller}}/{{action}}" }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Worker consecutive failures",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 6 },
+      "targets": [
+        { "expr": "max(bakery_worker_consecutive_failures) by (worker)", "legendFormat": "{{worker}}" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Worker last success timestamp",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 6 },
+      "targets": [
+        { "expr": "bakery_worker_last_success_timestamp_seconds", "legendFormat": "{{worker}}" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Worker cycle rate",
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 6 },
+      "targets": [
+        { "expr": "sum(rate(bakery_worker_cycles_total[5m])) by (worker, outcome)", "legendFormat": "{{worker}} {{outcome}}" }
+      ]
+    }
+  ]
+}

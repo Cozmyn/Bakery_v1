@@ -1,0 +1,16 @@
+PASS: README must not advertise fixed admin password
+PASS: Source must not contain destructive seed user deletion
+PASS: Source must not contain development password reset wording
+PASS: Production compose must require Redis password
+PASS: Production env example must require non-default JWT secret
+PASS: Production env example must expose migration mode
+PASS: Frontend Dockerfile must use Nginx runtime
+PASS: TLS compose overlay must include caddy
+PASS: Production env example must require Edge ingest API key
+PASS: Backend compose must expose dedicated Edge ingest auth
+PASS: Production compose must require dedicated Edge ingest auth
+PASS: JWT_SECRET is not set in this validation context
+PASS: POSTGRES_PASSWORD is not set in this validation context
+PASS: REDIS_PASSWORD is not set in this validation context
+PASS: EDGE_INGEST_API_KEY is not set in this validation context
+Production-default check passed.

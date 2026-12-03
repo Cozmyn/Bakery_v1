@@ -1,0 +1,1 @@
+ALTER TABLE IF EXISTS "ProductRecipes" DROP COLUMN IF EXISTS "ProductsPerBatch";

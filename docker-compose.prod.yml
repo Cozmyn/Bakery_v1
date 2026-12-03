@@ -1,0 +1,130 @@
+# Production hardening overlay.
+# Usage example:
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.tls.yml --profile tls up -d --build
+
+services:
+
+  db-migrator:
+    image: postgres:16
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MIGRATIONS_PATH: /migrations
+      ADVISORY_LOCK_KEY: bakery-ai-advisor-schema-migrations
+      APP_VERSION: ${OBSERVABILITY__SERVICEVERSION:-production}
+    volumes:
+      - ./backend/Database/Migrations:/migrations:ro
+      - ./scripts/db/apply_sql_migrations.sh:/usr/local/bin/apply_sql_migrations.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/apply_sql_migrations.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backend:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      App__PublicBaseUrl: "${APP_PUBLIC_BASE_URL:?Set APP_PUBLIC_BASE_URL to the public HTTPS URL}"
+      AllowedHosts: "${APP_ALLOWED_HOSTS:?Set APP_ALLOWED_HOSTS to the production hostname}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS to the HTTPS frontend origin}"
+      ConnectionStrings__Db: "Host=db;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB};Username=${POSTGRES_USER:?Set POSTGRES_USER};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      Redis__ConnectionString: "redis:6379,password=${REDIS_PASSWORD:?Set REDIS_PASSWORD},abortConnect=false"
+      EdgeIngest__HeaderName: "${EDGE_INGEST_HEADER_NAME:-X-Edge-Ingest-Key}"
+      EdgeIngest__ApiKey: "${EDGE_INGEST_API_KEY:?Set EDGE_INGEST_API_KEY to the dedicated Edge ingest secret}"
+      EdgeIngest__HeaderName: "${EDGE_INGEST_HEADER_NAME:-X-Edge-Ingest-Key}"
+      EdgeIngest__ApiKey: "${EDGE_INGEST_API_KEY:?Set EDGE_INGEST_API_KEY to the dedicated Edge ingest secret}"
+      Jwt__Issuer: "${JWT_ISSUER:?Set JWT_ISSUER}"
+      Jwt__Audience: "${JWT_AUDIENCE:?Set JWT_AUDIENCE}"
+      Jwt__Secret: "${JWT_SECRET:?Set JWT_SECRET}"
+      Jwt__RequireSecureRefreshCookie: "true"
+      Csrf__RequireSecureCookie: "true"
+      PasswordReset__ExposeTokenInDevelopmentResponse: "false"
+      Seed__EnableDemoSeed: "false"
+      DatabaseMigrations__Mode: "Startup"
+      DatabaseMigrations__RunOnStartup: "false"
+      DatabaseMigrations__AllowStartupInProduction: "false"
+      DatabaseMigrations__MigrationsPath: "Database/Migrations"
+      DatabaseMigrations__AdvisoryLockKey: "bakery-ai-advisor-schema-migrations"
+      Observability__ServiceName: "${OBSERVABILITY__SERVICENAME:-Bakery.Api}"
+      Observability__ServiceVersion: "${OBSERVABILITY__SERVICEVERSION:-production}"
+      Observability__MetricsEnabled: "${OBSERVABILITY__METRICSENABLED:-true}"
+      Observability__TracingEnabled: "${OBSERVABILITY__TRACINGENABLED:-true}"
+      Observability__OtlpEndpoint: "${OBSERVABILITY__OTLPENDPOINT:-}"
+      Observability__PrometheusPath: "${OBSERVABILITY__PROMETHEUSPATH:-/metrics}"
+      Observability__HealthLivePath: "${OBSERVABILITY__HEALTHLIVEPATH:-/health/live}"
+      Observability__HealthReadyPath: "${OBSERVABILITY__HEALTHREADYPATH:-/health/ready}"
+      Observability__WorkerStartupGraceSeconds: "${OBSERVABILITY__WORKERSTARTUPGRACESECONDS:-60}"
+      Observability__WorkerStaleSeconds: "${OBSERVABILITY__WORKERSTALESECONDS:-180}"
+      Observability__WorkerFailureThreshold: "${OBSERVABILITY__WORKERFAILURETHRESHOLD:-3}"
+      BackgroundWorkers__Mode: "ApiOnly"
+      BackgroundWorkers__DistributedLeasesEnabled: "${BACKGROUNDWORKERS__DISTRIBUTEDLEASESENABLED:-true}"
+      BackgroundWorkers__LeaseTtlSeconds: "${BACKGROUNDWORKERS__LEASETTLSECONDS:-45}"
+
+    depends_on:
+      db-migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  backend-worker:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      App__PublicBaseUrl: "${APP_PUBLIC_BASE_URL:?Set APP_PUBLIC_BASE_URL to the public HTTPS URL}"
+      AllowedHosts: "${APP_ALLOWED_HOSTS:?Set APP_ALLOWED_HOSTS to the production hostname}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS to the HTTPS frontend origin}"
+      ConnectionStrings__Db: "Host=db;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB};Username=${POSTGRES_USER:?Set POSTGRES_USER};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      Redis__ConnectionString: "redis:6379,password=${REDIS_PASSWORD:?Set REDIS_PASSWORD},abortConnect=false"
+      Jwt__Issuer: "${JWT_ISSUER:?Set JWT_ISSUER}"
+      Jwt__Audience: "${JWT_AUDIENCE:?Set JWT_AUDIENCE}"
+      Jwt__Secret: "${JWT_SECRET:?Set JWT_SECRET}"
+      Jwt__RequireSecureRefreshCookie: "true"
+      Csrf__RequireSecureCookie: "true"
+      PasswordReset__ExposeTokenInDevelopmentResponse: "false"
+      Seed__EnableDemoSeed: "false"
+      DatabaseMigrations__Mode: "Startup"
+      DatabaseMigrations__RunOnStartup: "false"
+      DatabaseMigrations__AllowStartupInProduction: "false"
+      DatabaseMigrations__MigrationsPath: "Database/Migrations"
+      DatabaseMigrations__AdvisoryLockKey: "bakery-ai-advisor-schema-migrations"
+      Observability__ServiceName: "${OBSERVABILITY__WORKERSERVICENAME:-Bakery.Worker}"
+      Observability__ServiceVersion: "${OBSERVABILITY__SERVICEVERSION:-production}"
+      Observability__MetricsEnabled: "${OBSERVABILITY__METRICSENABLED:-true}"
+      Observability__TracingEnabled: "${OBSERVABILITY__TRACINGENABLED:-true}"
+      Observability__OtlpEndpoint: "${OBSERVABILITY__OTLPENDPOINT:-}"
+      Observability__PrometheusPath: "${OBSERVABILITY__PROMETHEUSPATH:-/metrics}"
+      Observability__HealthLivePath: "${OBSERVABILITY__HEALTHLIVEPATH:-/health/live}"
+      Observability__HealthReadyPath: "${OBSERVABILITY__HEALTHREADYPATH:-/health/ready}"
+      Observability__WorkerStartupGraceSeconds: "${OBSERVABILITY__WORKERSTARTUPGRACESECONDS:-60}"
+      Observability__WorkerStaleSeconds: "${OBSERVABILITY__WORKERSTALESECONDS:-180}"
+      Observability__WorkerFailureThreshold: "${OBSERVABILITY__WORKERFAILURETHRESHOLD:-3}"
+      BackgroundWorkers__Mode: "WorkerOnly"
+      BackgroundWorkers__DistributedLeasesEnabled: "${BACKGROUNDWORKERS__DISTRIBUTEDLEASESENABLED:-true}"
+      BackgroundWorkers__LeaseTtlSeconds: "${BACKGROUNDWORKERS__LEASETTLSECONDS:-45}"
+
+    depends_on:
+      db-migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: "${APP_PUBLIC_BASE_URL:?Set APP_PUBLIC_BASE_URL}"
+        VITE_ENABLE_ENTERPRISE_SSO: ${VITE_ENABLE_ENTERPRISE_SSO:-false}

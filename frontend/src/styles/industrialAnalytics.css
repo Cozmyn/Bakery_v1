@@ -1,0 +1,407 @@
+/*
+  Industrial Analytics UI (scoped)
+  - Uses existing design tokens from app.css (light/dark via [data-theme])
+  - No global html/body styles
+  - All selectors scoped under .analyticsPage / .iaRoot
+*/
+
+.iaRoot {
+  width: 100%;
+  min-width: 0;
+  --ia-font: clamp(13px, 0.46vw, 15px);
+  font-size: var(--ia-font);
+  line-height: 1.25;
+  --ia-gap: 8px;
+  --ia-tile-min: clamp(154px, 8vw, 176px);
+  --ia-tile-max: 184px;
+  --ia-frozen-w: clamp(236px, 18vw, 320px);
+}
+
+.analyticsPage {
+  gap: 14px;
+}
+
+.analyticsPage .pageHeader {
+  gap: 12px;
+}
+
+.analyticsHeader {
+  align-items: flex-start;
+}
+
+.analyticsSubtitle {
+  max-width: 1120px;
+}
+
+.analyticsHeaderControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.analyticsCardHeader {
+  align-items: flex-start;
+}
+
+.analyticsCardSubtitle {
+  margin-top: 6px;
+  color: var(--muted);
+  max-width: 1100px;
+  line-height: 1.45;
+}
+
+.analyticsSectionRoot {
+  margin-top: 12px;
+}
+
+.analyticsStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.analyticsBucketTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.analyticsEmpty {
+  padding: 18px 0 6px;
+  color: var(--muted);
+}
+
+.iaRoot .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.iaRoot .muted { color: var(--muted); }
+
+.iaRoot .iaPanel {
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  border-radius: var(--radius2);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.iaRoot .iaToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.iaRoot .iaTitle {
+  letter-spacing: -0.02em;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.iaRoot .iaBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid rgba(37,99,235,0.22);
+  background: rgba(37,99,235,0.10);
+  color: var(--text);
+}
+
+.iaRoot .iaBadgeWarn {
+  border-color: rgba(245,158,11,0.35);
+  background: rgba(245,158,11,0.14);
+}
+
+.iaRoot .iaLegend {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255,255,255,0.0), rgba(255,255,255,0.02));
+}
+
+.iaRoot .iaList {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: none;
+  overflow: visible;
+}
+
+.iaRoot .iaRow {
+  display: grid;
+  grid-template-columns: var(--ia-frozen-w) minmax(0, 1fr);
+  gap: var(--ia-gap);
+  align-items: stretch;
+}
+
+.iaRoot .iaFrozen {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow2);
+  padding: 10px;
+}
+
+.iaRoot .iaFrozenTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.iaRoot .iaFrozenMain {
+  letter-spacing: -0.02em;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.iaRoot .iaFrozenSub {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.iaRoot .iaStamp {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  justify-content: start;
+  gap: 6px;
+}
+
+.iaRoot .iaStamp .k {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iaRoot .iaStamp .v {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.iaRoot .iaTiles {
+  border: 1px solid var(--border);
+  background: rgba(255,255,255,0.02);
+  border-radius: var(--radius);
+  padding: 8px;
+  overflow: visible;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--ia-tile-min), var(--ia-tile-max)));
+  justify-content: start;
+  align-content: start;
+  gap: 8px;
+}
+
+.iaRoot .iaTileWrap { width: auto; }
+.iaRoot .iaTileWrap.iaPend { opacity: 0.78; }
+
+.iaRoot .tile {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow2);
+}
+
+.iaRoot .tileTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iaRoot .iaCompareTile {
+  padding: 9px;
+}
+
+.iaRoot .iaCompareTileBad {
+  border-color: rgba(239,68,68,0.55);
+}
+
+.iaRoot .iaPositionLabel {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.iaRoot .iaMetricGrid {
+  margin-top: 6px;
+  display: grid;
+  column-gap: 6px;
+  row-gap: 4px;
+  line-height: 1.25;
+}
+
+.iaRoot .iaMetricGrid2 {
+  grid-template-columns: 22px 1fr 1fr;
+}
+
+.iaRoot .iaMetricGrid3 {
+  grid-template-columns: 22px 1fr 1fr 1fr;
+}
+
+.iaRoot .iaMetricLabel {
+  white-space: nowrap;
+}
+
+.iaRoot .iaMetricHeading,
+.iaRoot .iaMetricValue {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.iaRoot .iaMetricValue {
+  color: var(--text);
+}
+
+.iaRoot .iaMetricValueBad {
+  color: var(--bad);
+  text-decoration: underline;
+}
+
+.iaRoot .iaParetoTile {
+  width: 100%;
+  padding: 9px;
+}
+
+.iaRoot .iaParetoWrap {
+  min-width: min(100%, 240px);
+}
+
+.iaRoot .iaParetoList {
+  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+}
+
+.iaRoot .iaParetoRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 20px;
+  gap: 6px;
+  align-items: center;
+}
+
+.iaRoot .iaParetoLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iaRoot .iaParetoCount {
+  text-align: right;
+}
+
+.iaRoot .iaBarBg {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148,163,184,0.22);
+  overflow: hidden;
+}
+
+.iaRoot .iaBarFill {
+  height: 100%;
+  background: rgba(37,99,235,0.55);
+}
+
+@media (max-width: 980px) {
+  .iaRoot {
+    --ia-frozen-w: 220px;
+    --ia-tile-min: 150px;
+    --ia-tile-max: 168px;
+  }
+}
+
+@media (max-width: 760px) {
+  .analyticsHeaderControls {
+    width: 100%;
+  }
+
+  .iaRoot {
+    --ia-frozen-w: 1fr;
+    --ia-tile-min: 148px;
+    --ia-tile-max: 1fr;
+  }
+
+  .iaRoot .iaRow {
+    grid-template-columns: 1fr;
+  }
+
+  .iaRoot .iaTiles {
+    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  }
+}
+
+.iaLiveMetricGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.iaLiveMetric {
+  min-height: 92px;
+}
+
+.iaLiveMetricWarn {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.iaLiveMetricValue {
+  font-size: 1.25rem;
+  font-weight: 800;
+  margin-top: 4px;
+}
+
+.iaMetricHint {
+  margin-top: 4px;
+  font-size: 0.78rem;
+}
+
+.iaLiveTrendGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.iaMiniTrend {
+  min-height: 78px;
+}
+
+.iaTrendLine {
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  white-space: nowrap;
+  overflow-x: auto;
+  font-size: 0.82rem;
+}
+
+.iaBucketFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 0.78rem;
+}
+
+.iaBucketFacts span:not(.iaBadge) {
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+
+.iaBadgeBad {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.35);
+}

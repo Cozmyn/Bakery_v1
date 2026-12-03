@@ -1,0 +1,85 @@
+{
+  "description": "Golden replay case catalog for AI Advisor regression testing. These case IDs are backed by executable service/pipeline tests in AICohortFlowServiceTests, AIRecommendationServiceTests, AIRootCauseVersioningTests, MasterdataAndLiveValidationTests, and PostgreSqlIntegrationTests.",
+  "cases": [
+    {
+      "caseId": "p1-500-p2-500-vis-500-p3-350-products-per-box-5",
+      "expected": "ExpectedFullBoxCount=70, manual sort loss=150, packaging derived from P3 count only",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "p3-353-products-per-box-5-loose-products-3",
+      "expected": "ExpectedFullBoxCount=70, RemainingLooseProducts=3",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "p1-p2-dimensional-imbalance-blocks-packaging-reduction",
+      "expected": "Row/lane dimensional imbalance blocks packaging target reduction",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "p3-dimensions-out-of-masterdata-block-packaging-optimization",
+      "expected": "P3 compliance uses masterdata dimensions rather than estimated weight",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "underweight-boxes-block-giveaway-optimization",
+      "expected": "Underweight full-box loss has higher priority than giveaway reduction",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "proofer-out-of-range-aligns-with-p2-dimensional-growth",
+      "expected": "Proofer telemetry is contextual root-cause evidence only when real and out of range",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "CheckProofer",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "oven-out-of-range-aligns-with-vis-defect-increase",
+      "expected": "Oven telemetry is contextual root-cause evidence only when real and aligned with VIS defects",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "CheckOven",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "cooler-freezer-out-of-range-aligns-with-p3-dimension-drift",
+      "expected": "Cooler/freezer telemetry is contextual root-cause evidence only when real and aligned with P3 drift",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "CheckProcessParameter",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "discarded-dough-batch-products-per-batch-virtual-loss",
+      "expected": "Discarded dough batch converts to ProductsPerBatch virtual lost breads in OEE",
+      "expectedReliabilityStatus": "HumanReviewRequired",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    },
+    {
+      "caseId": "bad-telemetry-rejected-or-quarantined",
+      "expected": "Hard physical limit violations are rejected/quarantined before AI windows",
+      "expectedReliabilityStatus": "NeedsMoreEvidence",
+      "expectedActionType": "InspectOnly",
+      "advisoryOnly": true,
+      "machineControlAllowed": false
+    }
+  ]
+}

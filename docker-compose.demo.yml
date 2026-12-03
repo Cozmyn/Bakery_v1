@@ -1,0 +1,293 @@
+name: bakery_ai_demo
+
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-demo_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo-postgres-password-change-for-shared-demo}
+      POSTGRES_DB: ${POSTGRES_DB:-bakery_demo}
+    volumes:
+      - bakery_demo_db_data:/var/lib/postgresql/data
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-demo_app} -d ${POSTGRES_DB:-bakery_demo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-demo-redis-password-change-for-shared-demo}
+    command: ["sh", "-c", "redis-server --save '' --appendonly no --requirepass $$REDIS_PASSWORD"]
+    volumes:
+      - bakery_demo_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  db-migrator:
+    image: postgres:16
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-bakery_demo}
+      PGUSER: ${POSTGRES_USER:-demo_app}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-demo-postgres-password-change-for-shared-demo}
+      MIGRATIONS_PATH: /migrations
+      ADVISORY_LOCK_KEY: bakery-ai-advisor-demo-schema-migrations
+      APP_VERSION: demo-sql-migrator
+    volumes:
+      - ./backend/Database/Migrations:/migrations:ro
+      - ./scripts/db/apply_sql_migrations.sh:/usr/local/bin/apply_sql_migrations.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/apply_sql_migrations.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backend:
+    restart: unless-stopped
+    build:
+      context: ./backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Demo
+      ConnectionStrings__Db: Host=db;Port=5432;Database=${POSTGRES_DB:-bakery_demo};Username=${POSTGRES_USER:-demo_app};Password=${POSTGRES_PASSWORD:-demo-postgres-password-change-for-shared-demo}
+      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD:-demo-redis-password-change-for-shared-demo},abortConnect=false
+      App__PublicBaseUrl: ${APP_PUBLIC_BASE_URL:-https://localhost:6443}
+      AllowedHosts: ${APP_ALLOWED_HOSTS:-localhost;127.0.0.1}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost:6443,http://localhost:6173,http://localhost:6181}
+      Jwt__Issuer: ${JWT_ISSUER:-bakery.demo.local}
+      Jwt__Audience: ${JWT_AUDIENCE:-bakery.demo.local}
+      Jwt__Secret: ${JWT_SECRET:-DEMO_ONLY_CHANGE_FOR_SHARED_CLIENT_DEMO_64_BYTES_SECRET_20260514}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-30}
+      Jwt__RefreshTokenHours: ${JWT_REFRESH_TOKEN_HOURS:-12}
+      Jwt__RefreshCookieName: ${JWT_REFRESH_COOKIE_NAME:-bakery_demo_refresh}
+      Jwt__RequireSecureRefreshCookie: ${JWT_REQUIRE_SECURE_REFRESH_COOKIE:-true}
+      AuthSecurity__MaxFailedLoginAttempts: ${AUTHSECURITY__MAXFAILEDLOGINATTEMPTS:-8}
+      AuthSecurity__FailedLoginWindowMinutes: ${AUTHSECURITY__FAILEDLOGINWINDOWMINUTES:-15}
+      AuthSecurity__LockoutMinutes: ${AUTHSECURITY__LOCKOUTMINUTES:-5}
+      Csrf__Enabled: ${CSRF__ENABLED:-true}
+      Csrf__CookieName: ${CSRF__COOKIENAME:-bakery_demo_csrf}
+      Csrf__HeaderName: ${CSRF__HEADERNAME:-X-CSRF-Token}
+      Csrf__RequireSecureCookie: ${CSRF__REQUIRESECURECOOKIE:-true}
+      Mfa__Issuer: ${MFA__ISSUER:-Bakery AI Advisor Demo}
+      Mfa__ChallengeMinutes: ${MFA__CHALLENGEMINUTES:-5}
+      Mfa__SetupMinutes: ${MFA__SETUPMINUTES:-10}
+      PasswordReset__TokenMinutes: ${PASSWORDRESET__TOKENMINUTES:-30}
+      PasswordReset__ExposeTokenInDevelopmentResponse: ${PASSWORDRESET__EXPOSETOKENINDEVELOPMENTRESPONSE:-true}
+      EnterpriseAuth__OidcEnabled: ${ENTERPRISEAUTH__OIDCENABLED:-false}
+      EnterpriseAuth__Authority: ${ENTERPRISEAUTH__AUTHORITY:-}
+      EnterpriseAuth__ClientId: ${ENTERPRISEAUTH__CLIENTID:-}
+      EnterpriseAuth__ClientSecret: ${ENTERPRISEAUTH__CLIENTSECRET:-}
+      EnterpriseAuth__CallbackPath: ${ENTERPRISEAUTH__CALLBACKPATH:-/auth/oidc/callback}
+      EnterpriseAuth__Scopes: ${ENTERPRISEAUTH__SCOPES:-openid profile email}
+      EnterpriseAuth__AutoProvisionUsers: ${ENTERPRISEAUTH__AUTOPROVISIONUSERS:-false}
+      EnterpriseAuth__DefaultRole: ${ENTERPRISEAUTH__DEFAULTROLE:-Operator}
+      EnterpriseAuth__AdminEmails: ${ENTERPRISEAUTH__ADMINEMAILS:-}
+      EnterpriseAuth__PostLoginRedirectUrl: ${ENTERPRISEAUTH__POSTLOGINREDIRECTURL:-/}
+      EnterpriseAuth__RequireHttpsMetadata: ${ENTERPRISEAUTH__REQUIREHTTPSMETADATA:-true}
+      Vis__ImageTtlSeconds: ${VIS_IMAGE_TTL_SECONDS:-120}
+      Seed__EnableDemoSeed: ${SEED__ENABLEDEMOSEED:-true}
+      DemoSeed__RichProductionDataEnabled: ${DEMOSEED__RICHPRODUCTIONDATAENABLED:-true}
+      DemoSimulator__PiecesPerRow: ${DEMOSIMULATOR__PIECESPERROW:-6}
+      DemoSimulator__LoopDelaySeconds: ${DEMOSIMULATOR__LOOPDELAYSECONDS:-3}
+      DemoSimulator__StopEveryMinutes: ${DEMOSIMULATOR__STOPEVERYMINUTES:-30}
+      DemoSimulator__StopDurationSeconds: ${DEMOSIMULATOR__STOPDURATIONSECONDS:-15}
+      DemoSimulator__ProcessAlertEveryMinutes: ${DEMOSIMULATOR__PROCESSALERTEVERYMINUTES:-30}
+      DemoSimulator__ProcessAlertDurationSeconds: ${DEMOSIMULATOR__PROCESSALERTDURATIONSECONDS:-10}
+      DemoSimulator__NormalDefectRatePct: ${DEMOSIMULATOR__NORMALDEFECTRATEPCT:-0.8}
+      DemoSimulator__DefectSpikeRatePct: ${DEMOSIMULATOR__DEFECTSPIKERATEPCT:-3.0}
+      DemoSimulator__DefectSpikeEveryMinutes: ${DEMOSIMULATOR__DEFECTSPIKEEVERYMINUTES:-45}
+      DemoSimulator__DimensionDriftHeightOffsetMm: ${DEMOSIMULATOR__DIMENSIONDRIFTHEIGHTOFFSETMM:-0}
+      DatabaseMigrations__Mode: ${DATABASEMIGRATIONS__MODE:-Startup}
+      DatabaseMigrations__RunOnStartup: ${DATABASEMIGRATIONS__RUNONSTARTUP:-false}
+      DatabaseMigrations__AllowStartupInProduction: ${DATABASEMIGRATIONS__ALLOWSTARTUPINPRODUCTION:-false}
+      DatabaseMigrations__MigrationsPath: ${DATABASEMIGRATIONS__MIGRATIONSPATH:-Database/Migrations}
+      DatabaseMigrations__AdvisoryLockKey: bakery-ai-advisor-demo-schema-migrations
+      Observability__ServiceName: ${OBSERVABILITY__SERVICENAME:-Bakery.Api.Demo}
+      Observability__ServiceVersion: ${OBSERVABILITY__SERVICEVERSION:-demo}
+      Observability__MetricsEnabled: ${OBSERVABILITY__METRICSENABLED:-true}
+      Observability__TracingEnabled: ${OBSERVABILITY__TRACINGENABLED:-true}
+      Observability__OtlpEndpoint: ${OBSERVABILITY__OTLPENDPOINT:-}
+      Observability__PrometheusPath: ${OBSERVABILITY__PROMETHEUSPATH:-/metrics}
+      Observability__HealthLivePath: ${OBSERVABILITY__HEALTHLIVEPATH:-/health/live}
+      Observability__HealthReadyPath: ${OBSERVABILITY__HEALTHREADYPATH:-/health/ready}
+      Observability__WorkerStartupGraceSeconds: ${OBSERVABILITY__WORKERSTARTUPGRACESECONDS:-90}
+      Observability__WorkerStaleSeconds: ${OBSERVABILITY__WORKERSTALESECONDS:-240}
+      Observability__WorkerFailureThreshold: ${OBSERVABILITY__WORKERFAILURETHRESHOLD:-3}
+      BackgroundWorkers__Mode: ApiOnly
+      BackgroundWorkers__DistributedLeasesEnabled: ${BACKGROUNDWORKERS__DISTRIBUTEDLEASESENABLED:-true}
+      BackgroundWorkers__LeaseTtlSeconds: ${BACKGROUNDWORKERS__LEASETTLSECONDS:-45}
+      Advisor__Enabled: ${ADVISOR__ENABLED:-true}
+      Advisor__PollIntervalSeconds: ${ADVISOR__POLLINTERVALSECONDS:-60}
+      Advisor__CooldownMinutes: ${ADVISOR__COOLDOWNMINUTES:-10}
+      Advisor__MinRunsForBaseline: ${ADVISOR__MINRUNSFORBASELINE:-6}
+      Advisor__MinBenchmarkSampleCount: ${ADVISOR__MINBENCHMARKSAMPLECOUNT:-3}
+      Advisor__MinBenchmarkRunsForHighConfidence: ${ADVISOR__MINBENCHMARKRUNSFORHIGHCONFIDENCE:-12}
+      Advisor__LiveWindowMinutes: ${ADVISOR__LIVEWINDOWMINUTES:-5}
+      Advisor__DefaultLineId: ${ADVISOR__DEFAULTLINEID:-DEMO-LINE-1}
+      Advisor__PilotLineIds: ${ADVISOR__PILOTLINEIDS:-DEMO-LINE-1}
+      Advisor__ProductionEnablementApproved: ${ADVISOR__PRODUCTIONENABLEMENTAPPROVED:-false}
+      Advisor__ExplanationLlmEnabled: ${ADVISOR__EXPLANATIONLLMENABLED:-true}
+      Advisor__ExplanationLlmMode: ${ADVISOR__EXPLANATIONLLMMODE:-LocalOpenAiCompatible}
+      Advisor__ExplanationLlmRequireJsonSchemaOutput: ${ADVISOR__EXPLANATIONLLMREQUIREJSONSCHEMAOUTPUT:-true}
+      Advisor__ExplanationLlmFallbackToDeterministic: ${ADVISOR__EXPLANATIONLLMFALLBACKTODETERMINISTIC:-true}
+      AIAdvisor__ExplanationLlmEnabled: ${AIADVISOR__EXPLANATIONLLMENABLED:-true}
+      AIAdvisor__ExplanationLlmMode: ${AIADVISOR__EXPLANATIONLLMMODE:-LocalOpenAiCompatible}
+      AIAdvisor__ExplanationLlmRequireJsonSchemaOutput: ${AIADVISOR__EXPLANATIONLLMREQUIREJSONSCHEMAOUTPUT:-true}
+      AIAdvisor__ExplanationLlmFallbackToDeterministic: ${AIADVISOR__EXPLANATIONLLMFALLBACKTODETERMINISTIC:-true}
+      Llm__Provider: ${LLM__PROVIDER:-OpenAICompatible}
+      Llm__BaseUrl: ${LLM__BASEURL:-http://host.docker.internal:11434/v1}
+      Llm__Model: ${LLM__MODEL:-gemma3:270m}
+      Llm__ApiKey: ${LLM__APIKEY:-demo-local-not-used}
+      Llm__Temperature: ${LLM__TEMPERATURE:-0.1}
+      Llm__MaxTokens: ${LLM__MAXTOKENS:-500}
+      Llama__Enabled: ${LLAMA__ENABLED:-true}
+      Llama__Provider: ${LLAMA__PROVIDER:-Ollama}
+      Llama__Endpoint: ${LLAMA__ENDPOINT:-http://host.docker.internal:11434}
+      Llama__Model: ${LLAMA__MODEL:-gemma3:270m}
+      Llama__MaxContextTokens: ${LLAMA__MAXCONTEXTTOKENS:-1024}
+      Llama__Temperature: ${LLAMA__TEMPERATURE:-0.1}
+      Llama__TopP: ${LLAMA__TOPP:-0.9}
+      Llama__TimeoutSeconds: ${LLAMA__TIMEOUTSECONDS:-180}
+      Llama__MaxEvidenceCohorts: ${LLAMA__MAXEVIDENCECOHORTS:-5}
+      Llama__ReasoningMode: ${LLAMA__REASONINGMODE:-deterministic-evidence-only}
+      Llama__RequireDeterministicEvidenceOnly: ${LLAMA__REQUIREDETERMINISTICEVIDENCEONLY:-true}
+      Llama__StoreReasoningTrace: ${LLAMA__STOREREASONINGTRACE:-true}
+      Llama__FallbackToDeterministicOnly: ${LLAMA__FALLBACKTODETERMINISTICONLY:-true}
+    ports:
+      - "6181:8080"
+    depends_on:
+      db-migrator:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  backend-worker:
+    restart: unless-stopped
+    build:
+      context: ./backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Demo
+      ConnectionStrings__Db: Host=db;Port=5432;Database=${POSTGRES_DB:-bakery_demo};Username=${POSTGRES_USER:-demo_app};Password=${POSTGRES_PASSWORD:-demo-postgres-password-change-for-shared-demo}
+      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD:-demo-redis-password-change-for-shared-demo},abortConnect=false
+      App__PublicBaseUrl: ${APP_PUBLIC_BASE_URL:-https://localhost:6443}
+      AllowedHosts: ${APP_ALLOWED_HOSTS:-localhost;127.0.0.1}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost:6443,http://localhost:6173,http://localhost:6181}
+      Jwt__Issuer: ${JWT_ISSUER:-bakery.demo.local}
+      Jwt__Audience: ${JWT_AUDIENCE:-bakery.demo.local}
+      Jwt__Secret: ${JWT_SECRET:-DEMO_ONLY_CHANGE_FOR_SHARED_CLIENT_DEMO_64_BYTES_SECRET_20260514}
+      Jwt__RequireSecureRefreshCookie: ${JWT_REQUIRE_SECURE_REFRESH_COOKIE:-true}
+      Csrf__Enabled: ${CSRF__ENABLED:-true}
+      Csrf__RequireSecureCookie: ${CSRF__REQUIRESECURECOOKIE:-true}
+      Seed__EnableDemoSeed: "false"
+      DatabaseMigrations__RunOnStartup: "false"
+      Observability__ServiceName: Bakery.Api.Demo.Worker
+      Observability__ServiceVersion: ${OBSERVABILITY__SERVICEVERSION:-demo}
+      Observability__MetricsEnabled: ${OBSERVABILITY__METRICSENABLED:-true}
+      Observability__TracingEnabled: ${OBSERVABILITY__TRACINGENABLED:-true}
+      BackgroundWorkers__Mode: WorkerOnly
+      BackgroundWorkers__DistributedLeasesEnabled: ${BACKGROUNDWORKERS__DISTRIBUTEDLEASESENABLED:-true}
+      BackgroundWorkers__LeaseTtlSeconds: ${BACKGROUNDWORKERS__LEASETTLSECONDS:-45}
+      Advisor__Enabled: ${ADVISOR__ENABLED:-true}
+      Advisor__PollIntervalSeconds: ${ADVISOR__POLLINTERVALSECONDS:-60}
+      Advisor__CooldownMinutes: ${ADVISOR__COOLDOWNMINUTES:-10}
+      Advisor__MinRunsForBaseline: ${ADVISOR__MINRUNSFORBASELINE:-6}
+      Advisor__MinBenchmarkSampleCount: ${ADVISOR__MINBENCHMARKSAMPLECOUNT:-3}
+      Advisor__MinBenchmarkRunsForHighConfidence: ${ADVISOR__MINBENCHMARKRUNSFORHIGHCONFIDENCE:-12}
+      Advisor__LiveWindowMinutes: ${ADVISOR__LIVEWINDOWMINUTES:-5}
+      Advisor__DefaultLineId: ${ADVISOR__DEFAULTLINEID:-DEMO-LINE-1}
+      Advisor__PilotLineIds: ${ADVISOR__PILOTLINEIDS:-DEMO-LINE-1}
+      Advisor__ExplanationLlmEnabled: ${ADVISOR__EXPLANATIONLLMENABLED:-true}
+      Advisor__ExplanationLlmMode: ${ADVISOR__EXPLANATIONLLMMODE:-LocalOpenAiCompatible}
+      Advisor__ExplanationLlmRequireJsonSchemaOutput: ${ADVISOR__EXPLANATIONLLMREQUIREJSONSCHEMAOUTPUT:-true}
+      Advisor__ExplanationLlmFallbackToDeterministic: ${ADVISOR__EXPLANATIONLLMFALLBACKTODETERMINISTIC:-true}
+      AIAdvisor__ExplanationLlmEnabled: ${AIADVISOR__EXPLANATIONLLMENABLED:-true}
+      AIAdvisor__ExplanationLlmMode: ${AIADVISOR__EXPLANATIONLLMMODE:-LocalOpenAiCompatible}
+      AIAdvisor__ExplanationLlmRequireJsonSchemaOutput: ${AIADVISOR__EXPLANATIONLLMREQUIREJSONSCHEMAOUTPUT:-true}
+      AIAdvisor__ExplanationLlmFallbackToDeterministic: ${AIADVISOR__EXPLANATIONLLMFALLBACKTODETERMINISTIC:-true}
+      Llm__Provider: ${LLM__PROVIDER:-OpenAICompatible}
+      Llm__BaseUrl: ${LLM__BASEURL:-http://host.docker.internal:11434/v1}
+      Llm__Model: ${LLM__MODEL:-gemma3:270m}
+      Llm__ApiKey: ${LLM__APIKEY:-demo-local-not-used}
+      Llm__Temperature: ${LLM__TEMPERATURE:-0.1}
+      Llm__MaxTokens: ${LLM__MAXTOKENS:-500}
+      Llama__Enabled: ${LLAMA__ENABLED:-true}
+      Llama__Provider: ${LLAMA__PROVIDER:-Ollama}
+      Llama__Endpoint: ${LLAMA__ENDPOINT:-http://host.docker.internal:11434}
+      Llama__Model: ${LLAMA__MODEL:-gemma3:270m}
+      Llama__MaxContextTokens: ${LLAMA__MAXCONTEXTTOKENS:-1024}
+      Llama__Temperature: ${LLAMA__TEMPERATURE:-0.1}
+      Llama__TopP: ${LLAMA__TOPP:-0.9}
+      Llama__TimeoutSeconds: ${LLAMA__TIMEOUTSECONDS:-180}
+      Llama__MaxEvidenceCohorts: ${LLAMA__MAXEVIDENCECOHORTS:-5}
+      Llama__ReasoningMode: ${LLAMA__REASONINGMODE:-deterministic-evidence-only}
+      Llama__RequireDeterministicEvidenceOnly: ${LLAMA__REQUIREDETERMINISTICEVIDENCEONLY:-true}
+      Llama__StoreReasoningTrace: ${LLAMA__STOREREASONINGTRACE:-true}
+      Llama__FallbackToDeterministicOnly: ${LLAMA__FALLBACKTODETERMINISTICONLY:-true}
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://localhost:6443}
+        VITE_ENABLE_ENTERPRISE_SSO: ${VITE_ENABLE_ENTERPRISE_SSO:-false}
+        VITE_DEMO_MODE: ${VITE_DEMO_MODE:-true}
+        VITE_DEMO_LABEL: ${VITE_DEMO_LABEL:-CLIENT DEMO - ISOLATED FROM PRODUCTION}
+    ports:
+      - "6173:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-https://localhost:6443}
+      CADDY_TLS_MODE: ${CADDY_TLS_MODE:-internal}
+    ports:
+      - "6443:6443"
+    volumes:
+      - ./infra/caddy/Caddyfile.demo:/etc/caddy/Caddyfile:ro
+      - bakery_demo_caddy_data:/data
+      - bakery_demo_caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+volumes:
+  bakery_demo_db_data:
+  bakery_demo_redis_data:
+  bakery_demo_caddy_data:
+  bakery_demo_caddy_config:

@@ -1,0 +1,51 @@
+groups:
+  - name: bakery-industrial-acquisition-market
+    rules:
+      - alert: BakeryAcquisitionCameraNotRunning
+        expr: camera_state{deviceKey=~"P1_RULER|P2_RULER|P3_RULER|VIS_INSPECTOR"} != 3
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Industrial acquisition device is not running"
+          description: "{{ $labels.deviceKey }} is not in RUNNING state. Do not accept simulator/unknown evidence as real hardware."
+      - alert: BakeryAcquisitionDroppedFrames
+        expr: (camera_dropped_frames_total - camera_dropped_frames_total offset 1m) > 0
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Dropped frames detected"
+          description: "{{ $labels.deviceKey }} reported dropped SDK frame buffers in the last minute."
+      - alert: BakeryAcquisitionMissedTriggers
+        expr: (camera_missed_triggers_total - camera_missed_triggers_total offset 1m) > 0
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Missed triggers detected"
+          description: "{{ $labels.deviceKey }} reported missed encoder/camera triggers."
+      - alert: BakeryAcquisitionBacklogHigh
+        expr: acquisition_edge_backlog_count >= 250
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Edge backend backlog high"
+          description: "Edge backend publish queue has exceeded 250 items. Check backend/database latency."
+      - alert: BakeryAcquisitionRawRingPressure
+        expr: acquisition_raw_ring_buffer_fill_pct >= 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raw ring buffer pressure"
+          description: "Edge NVMe raw ring buffer fill is above 85%."
+      - alert: BakeryAcquisitionProfileRateLow
+        expr: camera_profile_rate_hz{deviceKey=~"P1_RULER|P2_RULER|P3_RULER"} < 5900
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ruler profile rate below target"
+          description: "{{ $labels.deviceKey }} profile rate is below the 6000 Hz target for 3 m/s at 0.5 mm."

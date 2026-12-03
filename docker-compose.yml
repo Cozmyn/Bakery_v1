@@ -1,0 +1,139 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-bakery}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-bakery}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-changeme-redis-password}
+    command: ["sh", "-c", "redis-server --save '' --appendonly no --requirepass $$REDIS_PASSWORD"]
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$$REDIS_PASSWORD" ping | grep PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    restart: unless-stopped
+    build:
+      context: ./backend
+    environment:
+      ConnectionStrings__Db: Host=db;Port=5432;Database=${POSTGRES_DB:-bakery};Username=${POSTGRES_USER:-app};Password=${POSTGRES_PASSWORD:-app}
+      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD:-changeme-redis-password},abortConnect=false
+      EdgeIngest__HeaderName: ${EDGE_INGEST_HEADER_NAME:-X-Edge-Ingest-Key}
+      EdgeIngest__ApiKey: ${EDGE_INGEST_API_KEY:-CHANGE_ME_EDGE_INGEST_KEY_32CHARS_MIN}
+      App__PublicBaseUrl: "${APP_PUBLIC_BASE_URL:-http://localhost:5173}"
+      AllowedHosts: "${APP_ALLOWED_HOSTS:-localhost;127.0.0.1}"
+      Jwt__Issuer: ${JWT_ISSUER:-bakery.app}
+      Jwt__Audience: ${JWT_AUDIENCE:-bakery.app}
+      Jwt__Secret: ${JWT_SECRET:-CHANGE_ME_SUPER_SECRET_32CHARS_MIN}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-15}
+      Jwt__RefreshTokenHours: ${JWT_REFRESH_TOKEN_HOURS:-8}
+      Jwt__RefreshCookieName: ${JWT_REFRESH_COOKIE_NAME:-bakery_refresh}
+      Jwt__RequireSecureRefreshCookie: ${JWT_REQUIRE_SECURE_REFRESH_COOKIE:-false}
+      AuthSecurity__MaxFailedLoginAttempts: ${AUTHSECURITY__MAXFAILEDLOGINATTEMPTS:-5}
+      AuthSecurity__FailedLoginWindowMinutes: ${AUTHSECURITY__FAILEDLOGINWINDOWMINUTES:-15}
+      AuthSecurity__LockoutMinutes: ${AUTHSECURITY__LOCKOUTMINUTES:-15}
+      Csrf__Enabled: ${CSRF__ENABLED:-true}
+      Csrf__CookieName: ${CSRF__COOKIENAME:-bakery_csrf}
+      Csrf__HeaderName: ${CSRF__HEADERNAME:-X-CSRF-Token}
+      Csrf__RequireSecureCookie: ${CSRF__REQUIRESECURECOOKIE:-false}
+      Mfa__Issuer: ${MFA__ISSUER:-Bakery AI Advisor}
+      Mfa__ChallengeMinutes: ${MFA__CHALLENGEMINUTES:-5}
+      Mfa__SetupMinutes: ${MFA__SETUPMINUTES:-10}
+      PasswordReset__TokenMinutes: ${PASSWORDRESET__TOKENMINUTES:-30}
+      PasswordReset__ExposeTokenInDevelopmentResponse: ${PASSWORDRESET__EXPOSETOKENINDEVELOPMENTRESPONSE:-true}
+      EnterpriseAuth__OidcEnabled: ${ENTERPRISEAUTH__OIDCENABLED:-false}
+      EnterpriseAuth__Authority: ${ENTERPRISEAUTH__AUTHORITY:-}
+      EnterpriseAuth__ClientId: ${ENTERPRISEAUTH__CLIENTID:-}
+      EnterpriseAuth__ClientSecret: ${ENTERPRISEAUTH__CLIENTSECRET:-}
+      EnterpriseAuth__CallbackPath: ${ENTERPRISEAUTH__CALLBACKPATH:-/auth/oidc/callback}
+      EnterpriseAuth__Scopes: ${ENTERPRISEAUTH__SCOPES:-openid profile email}
+      EnterpriseAuth__AutoProvisionUsers: ${ENTERPRISEAUTH__AUTOPROVISIONUSERS:-false}
+      EnterpriseAuth__DefaultRole: ${ENTERPRISEAUTH__DEFAULTROLE:-Operator}
+      EnterpriseAuth__AdminEmails: ${ENTERPRISEAUTH__ADMINEMAILS:-}
+      EnterpriseAuth__PostLoginRedirectUrl: ${ENTERPRISEAUTH__POSTLOGINREDIRECTURL:-/}
+      EnterpriseAuth__RequireHttpsMetadata: ${ENTERPRISEAUTH__REQUIREHTTPSMETADATA:-true}
+      Vis__ImageTtlSeconds: ${VIS_IMAGE_TTL_SECONDS:-120}
+      DatabaseMigrations__Mode: ${DATABASEMIGRATIONS__MODE:-Startup}
+      DatabaseMigrations__RunOnStartup: ${DATABASEMIGRATIONS__RUNONSTARTUP:-true}
+      DatabaseMigrations__AllowStartupInProduction: ${DATABASEMIGRATIONS__ALLOWSTARTUPINPRODUCTION:-false}
+      DatabaseMigrations__MigrationsPath: ${DATABASEMIGRATIONS__MIGRATIONSPATH:-Database/Migrations}
+      DatabaseMigrations__AdvisoryLockKey: ${DATABASEMIGRATIONS__ADVISORYLOCKKEY:-bakery-ai-advisor-schema-migrations}
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      Observability__ServiceName: ${OBSERVABILITY__SERVICENAME:-Bakery.Api}
+      Observability__ServiceVersion: ${OBSERVABILITY__SERVICEVERSION:-dev}
+      Observability__MetricsEnabled: ${OBSERVABILITY__METRICSENABLED:-true}
+      Observability__TracingEnabled: ${OBSERVABILITY__TRACINGENABLED:-true}
+      Observability__OtlpEndpoint: ${OBSERVABILITY__OTLPENDPOINT:-}
+      Observability__PrometheusPath: ${OBSERVABILITY__PROMETHEUSPATH:-/metrics}
+      Observability__HealthLivePath: ${OBSERVABILITY__HEALTHLIVEPATH:-/health/live}
+      Observability__HealthReadyPath: ${OBSERVABILITY__HEALTHREADYPATH:-/health/ready}
+      Observability__WorkerStartupGraceSeconds: ${OBSERVABILITY__WORKERSTARTUPGRACESECONDS:-60}
+      Observability__WorkerStaleSeconds: ${OBSERVABILITY__WORKERSTALESECONDS:-180}
+      Observability__WorkerFailureThreshold: ${OBSERVABILITY__WORKERFAILURETHRESHOLD:-3}
+      BackgroundWorkers__Mode: ${BACKGROUNDWORKERS__MODE:-ApiAndWorkers}
+      BackgroundWorkers__DistributedLeasesEnabled: ${BACKGROUNDWORKERS__DISTRIBUTEDLEASESENABLED:-true}
+      BackgroundWorkers__LeaseTtlSeconds: ${BACKGROUNDWORKERS__LEASETTLSECONDS:-45}
+      Seed__EnableDemoSeed: ${SEED__ENABLEDEMOSEED:-true}
+      DemoSeed__RichProductionDataEnabled: ${DEMOSEED__RICHPRODUCTIONDATAENABLED:-true}
+      DemoSeed__ResetDemoProductionDataOnStartup: ${DEMOSEED__RESETDEMOPRODUCTIONDATAONSTARTUP:-false}
+      Advisor__Enabled: ${ADVISOR__ENABLED:-true}
+      Advisor__DefaultLineId: ${ADVISOR__DEFAULTLINEID:-DEMO-LINE-1}
+      Advisor__MinRunsForBaseline: ${ADVISOR__MINRUNSFORBASELINE:-12}
+      Advisor__MinDataCompletenessForBenchmark: ${ADVISOR__MINDATACOMPLETENESSFORBENCHMARK:-0.60}
+      Advisor__MinBenchmarkSampleCount: ${ADVISOR__MINBENCHMARKSAMPLECOUNT:-6}
+      Advisor__MinBenchmarkRunsForHighConfidence: ${ADVISOR__MINBENCHMARKRUNSFORHIGHCONFIDENCE:-30}
+      Advisor__PilotLineIds: ${ADVISOR__PILOTLINEIDS:-}
+      Advisor__PilotMinimumReviewedRecommendations: ${ADVISOR__PILOTMINIMUMREVIEWEDRECOMMENDATIONS:-20}
+      Advisor__PilotCalibrationRequiredBeforeRollout: ${ADVISOR__PILOTCALIBRATIONREQUIREDBEFOREROLLOUT:-false}
+    ports:
+      - "8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8081}
+        VITE_ENABLE_ENTERPRISE_SSO: ${VITE_ENABLE_ENTERPRISE_SSO:-false}
+    ports:
+      - "5173:8080"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  db_data:

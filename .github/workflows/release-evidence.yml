@@ -1,0 +1,77 @@
+name: Release Evidence and Smoke Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Release version or package tag
+        required: true
+        default: manual-release
+      backend_url:
+        description: Deployed backend base URL for smoke test, for example https://api.example.com
+        required: false
+        default: ''
+      frontend_url:
+        description: Deployed frontend base URL for smoke test, for example https://app.example.com
+        required: false
+        default: ''
+      enforce_smoke:
+        description: Fail when smoke URLs are empty or smoke checks fail
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  EDGE_INGEST_API_KEY: manual_edge_ingest_secret_for_release_evidence_123456
+  EDGE_INGEST_HEADER_NAME: X-Edge-Ingest-Key
+  JWT_SECRET: manual_jwt_secret_for_release_evidence_123456789012
+  POSTGRES_PASSWORD: manual_postgres_password_for_release_evidence
+  REDIS_PASSWORD: manual_redis_password_for_release_evidence
+
+jobs:
+  create-release-evidence:
+    name: Create manual release evidence
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate deployment config files
+        run: |
+          docker compose -f docker-compose.yml config >/tmp/docker-compose.yml.rendered
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config >/tmp/docker-compose.prod.yml.rendered
+          docker compose -f docker-compose.yml -f docker-compose.tls.yml config >/tmp/docker-compose.tls.yml.rendered
+          docker compose -f docker-compose.db-dryrun.yml config >/tmp/docker-compose.db-dryrun.yml.rendered
+
+      - name: Static production-default checks
+        run: bash scripts/ci/check_no_production_defaults.sh
+
+      - name: Validate canonical migration inventory
+        run: bash scripts/ci/check_migration_inventory.sh
+
+      - name: Optional deployed smoke check
+        run: bash scripts/ci/smoke_check.sh
+        env:
+          BACKEND_URL: ${{ inputs.backend_url }}
+          FRONTEND_URL: ${{ inputs.frontend_url }}
+          ENFORCE_SMOKE: ${{ inputs.enforce_smoke }}
+
+      - name: Collect release evidence
+        run: bash scripts/ci/collect_release_evidence.sh
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          RELEASE_ENVIRONMENT: manual
+          BACKEND_URL: ${{ inputs.backend_url }}
+          FRONTEND_URL: ${{ inputs.frontend_url }}
+
+      - name: Upload release evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence-${{ inputs.release_version }}
+          path: artifacts/release-evidence
+          if-no-files-found: error

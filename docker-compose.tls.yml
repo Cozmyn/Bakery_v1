@@ -1,0 +1,23 @@
+services:
+  tls-proxy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    profiles: ["tls"]
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-https://localhost:8443}
+      # Use "internal" for local/staging test certificates. For production, set this to an ACME issuer or mount certificates.
+      CADDY_TLS_MODE: ${CADDY_TLS_MODE:-internal}
+    ports:
+      - "8443:8443"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+
+volumes:
+  caddy_data:
+  caddy_config:

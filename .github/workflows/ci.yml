@@ -1,0 +1,256 @@
+name: Bakery CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master, develop ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: bakery-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NODE_VERSION: '22'
+  DOTNET_VERSION: '8.0.x'
+
+jobs:
+  frontend:
+    name: Frontend install, audit, typecheck, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-fund
+
+      - name: Security audit
+        run: npm audit --omit=dev --audit-level=moderate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Frontend tests
+        run: npm run test:ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+
+  backend:
+    name: Backend restore, build, test, coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: bakery
+          POSTGRES_PASSWORD: bakery_ci_password
+          POSTGRES_DB: bakery_ai_advisor_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bakery -d bakery_ai_advisor_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ASPNETCORE_ENVIRONMENT: CI
+      ConnectionStrings__Db: Host=localhost;Port=5432;Database=bakery_ai_advisor_ci;Username=bakery;Password=bakery_ci_password
+      BAKERY_PG_TEST_CONNECTION: Host=localhost;Port=5432;Database=bakery_ai_advisor_ci;Username=bakery;Password=bakery_ci_password
+      Redis__ConnectionString: localhost:6379
+      Jwt__Secret: ci_secret_that_is_long_enough_for_hmac_sha256_12345
+      Jwt__Issuer: bakery-ci
+      Jwt__Audience: bakery-ci
+      EdgeIngest__ApiKey: ci_edge_ingest_secret_that_is_long_enough_12345
+      EdgeIngest__HeaderName: X-Edge-Ingest-Key
+      DatabaseMigrations__RunOnStartup: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Validate canonical migration inventory
+        run: bash scripts/ci/check_migration_inventory.sh
+
+      - name: Restore
+        run: dotnet restore backend/Bakery.Api.csproj && dotnet restore edge/Bakery.Acquisition.Edge/Bakery.Acquisition.Edge.csproj && dotnet restore backend.Tests/Bakery.Api.Tests.csproj
+
+      - name: Build backend
+        run: dotnet build backend/Bakery.Api.csproj --configuration Release --no-restore
+
+      - name: Build Edge service
+        run: dotnet build edge/Bakery.Acquisition.Edge/Bakery.Acquisition.Edge.csproj --configuration Release --no-restore
+
+      - name: Test with coverage
+        run: >-
+          dotnet test backend.Tests/Bakery.Api.Tests.csproj
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=backend-tests.trx"
+          --results-directory artifacts/test-results/backend
+          --collect:"XPlat Code Coverage"
+
+      - name: Enforce initial coverage floor
+        run: python3 scripts/ci/enforce_coverage_floor.py
+        env:
+          MIN_LINE_COVERAGE: '0.02'
+
+      - name: Upload backend test evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-test-evidence
+          path: |
+            artifacts/test-results/backend/**/*.trx
+            artifacts/test-results/backend/**/coverage.cobertura.xml
+          if-no-files-found: warn
+
+  compose_validation:
+    name: Compose and deployment config validation
+    runs-on: ubuntu-latest
+    env:
+      APP_PUBLIC_BASE_URL: https://bakery-ci.example.invalid
+      APP_ALLOWED_HOSTS: bakery-ci.example.invalid
+      ALLOWED_ORIGINS: https://bakery-ci.example.invalid
+      POSTGRES_DB: bakery_ci
+      POSTGRES_USER: bakery_ci
+      POSTGRES_PASSWORD: bakery_ci_password_not_default
+      REDIS_PASSWORD: redis_ci_password_not_default
+      JWT_ISSUER: bakery-ci
+      JWT_AUDIENCE: bakery-ci
+      JWT_SECRET: ci_secret_that_is_long_enough_for_hmac_sha256_67890
+      EDGE_INGEST_API_KEY: ci_edge_ingest_secret_that_is_long_enough_67890
+      EDGE_INGEST_HEADER_NAME: X-Edge-Ingest-Key
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config >/tmp/docker-compose.yml.rendered
+
+      - name: Validate docker-compose.prod.yml
+        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config >/tmp/docker-compose.prod.yml.rendered
+
+      - name: Validate docker-compose.tls.yml
+        run: docker compose -f docker-compose.yml -f docker-compose.tls.yml config >/tmp/docker-compose.tls.yml.rendered
+
+      - name: Validate docker-compose.db-dryrun.yml
+        run: docker compose -f docker-compose.db-dryrun.yml config >/tmp/docker-compose.db-dryrun.yml.rendered
+
+      - name: Validate optional Edge simulator compose
+        run: docker compose -f docker-compose.yml -f docker-compose.edge-sim.yml --profile edge-sim config >/tmp/docker-compose.edge-sim.yml.rendered
+
+      - name: Run static production-default checks
+        run: bash scripts/ci/check_no_production_defaults.sh
+
+      - name: Validate canonical migration inventory
+        run: bash scripts/ci/check_migration_inventory.sh
+
+      - name: Verify test inventory
+        run: bash scripts/ci/check_test_inventory.sh
+
+      - name: Validate Phase 6 production readiness assets
+        run: bash scripts/ci/check_phase6_production_readiness.sh
+
+      - name: Validate Market Phase 3 assets
+        run: bash scripts/ci/check_market_phase3_assets.sh
+
+      - name: Upload rendered Compose evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-compose-configs
+          path: /tmp/docker-compose*.rendered
+          if-no-files-found: error
+
+  docker_build:
+    name: Docker image build proof
+    runs-on: ubuntu-latest
+    needs: [frontend, backend, compose_validation]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t bakery-ai-advisor-backend:${{ github.sha }} ./backend
+
+      - name: Build frontend image
+        run: >-
+          docker build
+          --build-arg VITE_API_BASE_URL=https://bakery.example.invalid
+          --build-arg VITE_ENABLE_ENTERPRISE_SSO=true
+          -t bakery-ai-advisor-frontend:${{ github.sha }} ./frontend
+
+      - name: Build Edge simulator image
+        run: docker build -t bakery-acquisition-edge-sim:${{ github.sha }} ./edge/Bakery.Acquisition.Edge
+
+  release_evidence:
+    name: Collect CI release evidence
+    runs-on: ubuntu-latest
+    needs: [frontend, backend, compose_validation, docker_build]
+    if: always()
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Collect release evidence package
+        run: bash scripts/ci/collect_release_evidence.sh
+        env:
+          RELEASE_VERSION: ci-${{ github.sha }}
+          RELEASE_ENVIRONMENT: ci
+          BACKEND_JOB_RESULT: ${{ needs.backend.result }}
+          FRONTEND_JOB_RESULT: ${{ needs.frontend.result }}
+          COMPOSE_JOB_RESULT: ${{ needs.compose_validation.result }}
+          DOCKER_JOB_RESULT: ${{ needs.docker_build.result }}
+
+      - name: Upload release evidence package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence
+          path: artifacts/release-evidence
+          if-no-files-found: error
+
+      - name: Fail if mandatory CI gates failed
+        run: bash scripts/ci/verify_ci_gate_results.sh
+        env:
+          BACKEND_JOB_RESULT: ${{ needs.backend.result }}
+          FRONTEND_JOB_RESULT: ${{ needs.frontend.result }}
+          COMPOSE_JOB_RESULT: ${{ needs.compose_validation.result }}
+          DOCKER_JOB_RESULT: ${{ needs.docker_build.result }}

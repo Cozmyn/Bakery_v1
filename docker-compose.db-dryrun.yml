@@ -1,0 +1,60 @@
+# Isolated database clone environment for backup restore rehearsal and migration dry-runs.
+# This file is not used for normal production runtime.
+
+services:
+  dryrun-db:
+    image: timescale/timescaledb:latest-pg16
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dryrun}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dryrun_postgres_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-bakery_dryrun}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  dryrun-redis:
+    image: redis:7-alpine
+    restart: "no"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-dryrun_redis_password_change_me}
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${REDIS_PASSWORD:-dryrun_redis_password_change_me}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD:-dryrun_redis_password_change_me} ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  dryrun-migrator:
+    build:
+      context: ./backend
+    restart: "no"
+    command: ["--migrate-only"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      App__PublicBaseUrl: ${APP_PUBLIC_BASE_URL:-https://dryrun.local.example}
+      AllowedHosts: ${APP_ALLOWED_HOSTS:-dryrun.local.example}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://dryrun.local.example}
+      ConnectionStrings__Db: "Host=dryrun-db;Port=5432;Database=${POSTGRES_DB:-bakery_dryrun};Username=${POSTGRES_USER:-dryrun};Password=${POSTGRES_PASSWORD:-dryrun_postgres_password_change_me}"
+      Redis__ConnectionString: "dryrun-redis:6379,password=${REDIS_PASSWORD:-dryrun_redis_password_change_me},abortConnect=false"
+      Jwt__Issuer: ${JWT_ISSUER:-https://dryrun.local.example}
+      Jwt__Audience: ${JWT_AUDIENCE:-bakery-ai-advisor-dryrun}
+      Jwt__Secret: ${JWT_SECRET:-dryrun_jwt_secret_replace_in_real_rehearsal_64_chars_minimum_000000}
+      Jwt__RequireSecureRefreshCookie: "true"
+      Csrf__RequireSecureCookie: "true"
+      PasswordReset__ExposeTokenInDevelopmentResponse: "false"
+      Seed__EnableDemoSeed: "false"
+      DatabaseMigrations__Mode: ApplyAndExit
+      DatabaseMigrations__RunOnStartup: "false"
+      DatabaseMigrations__AllowStartupInProduction: "false"
+      DatabaseMigrations__MigrationsPath: Database/Migrations
+      DatabaseMigrations__AdvisoryLockKey: bakery-ai-advisor-schema-migrations-dryrun
+    depends_on:
+      dryrun-db:
+        condition: service_healthy
+      dryrun-redis:
+        condition: service_healthy

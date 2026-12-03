@@ -1,0 +1,2 @@
+# This empty directory is intentionally included so the frontend Docker build can
+# copy Vite's public asset directory even when the demo has no static public assets.
