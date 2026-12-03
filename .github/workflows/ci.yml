@@ -30,7 +30,7 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -103,7 +103,7 @@ jobs:
       DatabaseMigrations__RunOnStartup: 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -164,7 +164,7 @@ jobs:
       EDGE_INGEST_HEADER_NAME: X-Edge-Ingest-Key
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate docker-compose.yml
         run: docker compose -f docker-compose.yml config >/tmp/docker-compose.yml.rendered
@@ -209,7 +209,7 @@ jobs:
     needs: [frontend, backend, compose_validation]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build backend image
         run: docker build -t bakery-ai-advisor-backend:${{ github.sha }} ./backend
@@ -258,7 +258,7 @@ jobs:
     if: always()
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Collect release evidence package
         run: bash scripts/ci/collect_release_evidence.sh
