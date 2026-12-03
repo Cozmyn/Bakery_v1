@@ -13,7 +13,7 @@
     "patch:recharts-vite8": "node scripts/patch-recharts-vite8.mjs"
   },
   "dependencies": {
-    "@microsoft/signalr": "^8.0.7",
+    "@microsoft/signalr": "^11.0.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "recharts": "^3.8.1"
