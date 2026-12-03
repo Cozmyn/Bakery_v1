@@ -670,7 +670,9 @@ public class AICohortFlowServiceTests
         var json = JsonSerializer.Serialize(review);
         using var doc = JsonDocument.Parse(json);
 
-        Assert.Equal(matureId, doc.RootElement.GetProperty("cohort").GetProperty("id").GetGuid());
+        Assert.Equal("review_ready", doc.RootElement.GetProperty("status").GetString());
+        Assert.Equal(matureId, doc.RootElement.GetProperty("selectedCohortFlowWindowId").GetGuid());
+        Assert.Equal(matureId, doc.RootElement.GetProperty("cohort").GetProperty("Id").GetGuid());
         Assert.Equal("mature", doc.RootElement.GetProperty("maturity").GetString());
     }
 
@@ -995,7 +997,9 @@ public class AICohortFlowServiceTests
         var json = JsonSerializer.Serialize(result);
 
         Assert.Contains("refresh_complete", json);
-        Assert.Contains("refreshedCount\\\":0", json);
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(0, doc.RootElement.GetProperty("refreshedCount").GetInt32());
+        Assert.Equal(0, doc.RootElement.GetProperty("refreshed").GetArrayLength());
     }
 
 
