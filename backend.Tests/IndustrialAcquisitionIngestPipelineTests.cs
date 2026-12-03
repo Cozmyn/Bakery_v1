@@ -19,7 +19,10 @@ public class IndustrialAcquisitionIngestPipelineTests
         Assert.Contains("ProductionMode rejects simulator ingest", writer);
         Assert.Contains("WriteDeadLetterAsync", writer);
         Assert.Contains("[Route(\"acquisition/ingest\")]", controller);
-        Assert.Contains("Accepted", controller);
+        Assert.Contains("return Ok(result)", controller);
+        Assert.Contains("Status503ServiceUnavailable", controller);
+        Assert.Contains("completion.Task.WaitAsync", writer);
+        Assert.Contains("pending.Persisted.TrySetResult(true)", writer);
     }
 
     [Fact]
