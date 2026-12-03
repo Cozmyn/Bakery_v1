@@ -22,10 +22,10 @@ public class AcquisitionIngestController : ControllerBase
         var result = await _writer.EnqueueAsync(request, ct);
         if (!result.Accepted)
         {
-            return BadRequest(result);
+            return result.Retryable ? StatusCode(StatusCodes.Status503ServiceUnavailable, result) : BadRequest(result);
         }
 
-        return Accepted($"/acquisition/ingest/batches/{result.BatchId}", result);
+        return Ok(result); // Accepted only after the database transaction has committed.
     }
 
     [HttpGet("status")]

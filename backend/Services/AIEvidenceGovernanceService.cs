@@ -127,7 +127,8 @@ public static class AIEvidenceGovernanceService
 
         quality = Clamp(quality, 0m, 100m);
         poisoningRisk = Clamp(poisoningRisk, 0m, 100m);
-        var primaryEligible = quality >= 70m && poisoningRisk < 40m && llmDerivedEvidenceCount == 0;
+        var primaryEligible = total > 0 && quality >= 70m && poisoningRisk < 40m && llmDerivedEvidenceCount == 0
+            && !(reviewEvidenceIncluded && reviewHistoricalCount > 0);
 
         var breakdown = new List<AIEvidenceSourceCount>
         {

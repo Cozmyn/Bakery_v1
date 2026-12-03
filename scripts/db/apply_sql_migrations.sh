@@ -48,7 +48,13 @@ until pg_isready -q; do
   sleep 2
 done
 
-psql -v ON_ERROR_STOP=1 <<'SQL'
+# Generate one psql script: retain the session lock until all migrations finish.
+temp_sql="$(mktemp)"
+trap 'rm -f "$temp_sql"' EXIT
+escaped_lock_key="$(sql_escape "$ADVISORY_LOCK_KEY")"
+{
+  printf "SELECT pg_advisory_lock(hashtext('%s'));\n" "$escaped_lock_key"
+  cat <<'SQL'
 CREATE TABLE IF NOT EXISTS "__BakerySchemaMigrations" (
   "MigrationId" varchar(160) PRIMARY KEY,
   "Description" text NOT NULL,
@@ -57,60 +63,26 @@ CREATE TABLE IF NOT EXISTS "__BakerySchemaMigrations" (
   "AppVersion" text NULL
 );
 SQL
-
-escaped_lock_key="$(sql_escape "$ADVISORY_LOCK_KEY")"
-psql -v ON_ERROR_STOP=1 -c "SELECT pg_advisory_lock(hashtext('$escaped_lock_key'));" >/dev/null
-unlock() {
-  psql -v ON_ERROR_STOP=1 -c "SELECT pg_advisory_unlock(hashtext('$escaped_lock_key'));" >/dev/null || true
-}
-trap unlock EXIT
-
-applied_count=0
-pending_count=0
-
-for file in "${migration_files[@]}"; do
-  file_name="$(basename "$file")"
-  migration_id="${file_name%.sql}"
-  description="$(description_from_id "$migration_id")"
-  checksum="$(sha256sum "$file" | awk '{print $1}')"
-
-  escaped_id="$(sql_escape "$migration_id")"
-  escaped_description="$(sql_escape "$description")"
-  escaped_checksum="$(sql_escape "$checksum")"
-  escaped_app_version="$(sql_escape "$APP_VERSION")"
-
-  existing_checksum="$(psql -v ON_ERROR_STOP=1 -Atc "SELECT \"ChecksumSha256\" FROM \"$HISTORY_TABLE\" WHERE \"MigrationId\" = '$escaped_id';")"
-  if [ -n "$existing_checksum" ]; then
-    if [ "$existing_checksum" != "$checksum" ]; then
-      log "Checksum mismatch for already-applied migration $migration_id."
-      log "Database has $existing_checksum but file has $checksum. Create a new forward migration instead of editing applied SQL."
-      exit 1
-    fi
-    applied_count=$((applied_count + 1))
-    continue
-  fi
-
-  pending_count=$((pending_count + 1))
-  log "Applying migration $migration_id from $file_name."
-
-  temp_sql="$(mktemp)"
-  {
-    printf 'BEGIN;\n'
+  for file in "${migration_files[@]}"; do
+    file_name="$(basename "$file")"
+    migration_id="${file_name%.sql}"
+    description="$(description_from_id "$migration_id")"
+    checksum="$(sed 's/\r$//' "$file" | sha256sum | awk '{print $1}')"
+    escaped_id="$(sql_escape "$migration_id")"
+    escaped_description="$(sql_escape "$description")"
+    escaped_checksum="$(sql_escape "$checksum")"
+    escaped_app_version="$(sql_escape "$APP_VERSION")"
+    printf "SELECT NOT EXISTS (SELECT 1 FROM \"%s\" WHERE \"MigrationId\" = '%s') AS migration_pending, EXISTS (SELECT 1 FROM \"%s\" WHERE \"MigrationId\" = '%s' AND lower(\"ChecksumSha256\") <> lower('%s')) AS migration_mismatch\n" "$HISTORY_TABLE" "$escaped_id" "$HISTORY_TABLE" "$escaped_id" "$escaped_checksum"
+    printf '\\gset\n\\if :migration_mismatch\n'
+    printf '\\echo Checksum mismatch for already-applied migration %s. Create a new forward migration.\n' "$migration_id"
+    printf 'SELECT 1 / 0;\n\\endif\n\\if :migration_pending\n'
+    printf '\\echo Applying migration %s\nBEGIN;\n' "$migration_id"
     cat "$file"
     printf '\nINSERT INTO "__BakerySchemaMigrations" ("MigrationId", "Description", "AppliedAtUtc", "ChecksumSha256", "AppVersion") VALUES ('
     printf "'%s', '%s', now(), '%s', '%s'" "$escaped_id" "$escaped_description" "$escaped_checksum" "$escaped_app_version"
-    printf ');\nCOMMIT;\n'
-  } > "$temp_sql"
-
-  if ! psql -v ON_ERROR_STOP=1 -f "$temp_sql"; then
-    rm -f "$temp_sql"
-    exit 1
-  fi
-  rm -f "$temp_sql"
-done
-
-if [ "$pending_count" -eq 0 ]; then
-  log "Database schema is current. $applied_count migration(s) already applied."
-else
-  log "Database schema migration complete. Applied $pending_count new migration(s)."
-fi
+    printf ');\nCOMMIT;\n\\endif\n'
+  done
+  printf "SELECT pg_advisory_unlock(hashtext('%s'));\n" "$escaped_lock_key"
+} > "$temp_sql"
+psql -X -v ON_ERROR_STOP=1 -f "$temp_sql"
+log "Database schema migration complete."

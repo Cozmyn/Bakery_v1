@@ -5,7 +5,7 @@ import type { CurrentRunResp, PointResp, Product, Reason, StreamSnapshot, Proces
 import { fmtLocal, promptLabel, toUtcISOString } from './live.types'
 import { AcquisitionSourceStrip, LiveAttentionZone, LiveBatchPanel, LiveHero, LiveKpiRail, PointPanel, ProcessPackagingPanel, VisionPanel } from './liveSections'
 import { LEGACY_LIVE_POLLING_INTERVALS_MS, LEGACY_LIVE_STREAM_DESCRIPTION } from './liveRuntime'
-import { liveRealtimeLastEventStorageKey, snapshotToCurrentRun, snapshotToPoint, snapshotToTelemetry, trimRealtimeSnapshot, type LiveRealtimeSnapshot } from './liveRealtime'
+import { liveRealtimeLastEventStorageKey, snapshotToCurrentRun, snapshotToPoint, snapshotToTelemetry, trimRealtimeSnapshot, isNewerLiveSnapshot, type LiveRealtimeSnapshot } from './liveRealtime'
 import { buildLiveSignalRConnection, joinLiveLine, signalREnvelopeToSnapshot, type LiveRealtimeEnvelope, type LiveSignalRConnection } from './liveSignalR'
 
 type Props = { token: string, role: string }
@@ -76,7 +76,8 @@ export default function LivePage({ token, role }: Props){
 
   const liveConnectionRef = useRef<LiveSignalRConnection | null>(null)
 
-  const pendingStreamRef = useRef<StreamSnapshot | null>(null)
+  const pendingStreamRef = useRef<LiveRealtimeSnapshot | null>(null)
+  const latestSnapshotRef = useRef<LiveRealtimeSnapshot | null>(null)
   const streamTimerRef = useRef<number | null>(null)
 
   // Images disabled (stability): do not fetch or render live defect images.
@@ -204,7 +205,9 @@ export default function LivePage({ token, role }: Props){
   }
 
   function applyRealtimeSnapshot(raw: LiveRealtimeSnapshot){
+    if(!isNewerLiveSnapshot(raw, latestSnapshotRef.current)) return
     const snap = trimRealtimeSnapshot(raw)
+    latestSnapshotRef.current = snap
     rememberLastLiveEvent(snap)
     setStreamState(snap)
 
@@ -270,6 +273,33 @@ export default function LivePage({ token, role }: Props){
   useEffect(() => {
     let disposed = false
     let conn: LiveSignalRConnection | null = null
+    let retryTimer: number | null = null
+    let retryAttempt = 0
+    function scheduleRetry(){
+      if(disposed || retryTimer !== null) return
+      const delay = Math.min(30000, 1000 * 2 ** Math.min(retryAttempt++, 5))
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null
+        void startSignalR()
+      }, delay)
+    }
+
+    async function recover(connection: LiveSignalRConnection){
+      const lastEventId = readLastLiveEventId()
+      await joinLiveLine(connection, null)
+      const query = lastEventId ? `?afterEventId=${encodeURIComponent(lastEventId)}` : ''
+      const replay = await api<{ events: LiveRealtimeEnvelope[] }>(`/live/realtime/replay${query}`, token).catch(() => ({ events: [] }))
+      const snapshot = await api<LiveRealtimeSnapshot>('/live/realtime/snapshot', token).catch(() => null)
+      if(disposed || conn !== connection) return
+      replay.events.forEach(item => {
+        const snap = signalREnvelopeToSnapshot(item)
+        if(snap) applyRealtimeSnapshot(snap)
+      })
+      if(snapshot) applyRealtimeSnapshot(snapshot)
+      retryAttempt = 0
+      setStreamStatus({ state: 'connected', message: 'SignalR live hub active.', lastEventAt: new Date().toISOString() })
+    }
+
     setStreamStatus({ state: 'connecting', message: 'Connecting to SignalR live hub.' })
 
     async function startSignalR(){
@@ -283,7 +313,8 @@ export default function LivePage({ token, role }: Props){
 
         conn.on('liveEvent', (envelope: LiveRealtimeEnvelope | LiveRealtimeSnapshot) => {
           const snap = signalREnvelopeToSnapshot(envelope)
-          if(!snap) return
+          if(disposed || !snap) return
+          if(!isNewerLiveSnapshot(snap, pendingStreamRef.current || latestSnapshotRef.current)) return
           setStreamStatus({ state: 'connected', message: 'SignalR live hub active.', lastEventAt: new Date().toISOString() })
 
           pendingStreamRef.current = snap
@@ -301,33 +332,38 @@ export default function LivePage({ token, role }: Props){
           setStreamStatus({ state: 'connecting', message: 'SignalR reconnecting to live hub.', lastEventAt: new Date().toISOString() })
         })
 
+        const activeConnection = conn
         conn.onreconnected(async () => {
-          if(disposed || !conn) return
-          await joinLiveLine(conn, null)
-          setStreamStatus({ state: 'connected', message: 'SignalR live hub reconnected.', lastEventAt: new Date().toISOString() })
+          if(disposed || conn !== activeConnection) return
+          try{
+            await recover(activeConnection)
+          }catch(e){
+            if(!disposed){
+              setStreamStatus({ state: 'error', message: 'SignalR recovery failed; REST polling active.' })
+              await activeConnection.stop().catch(() => undefined)
+              scheduleRetry()
+            }
+          }
         })
 
         conn.onclose((e) => {
-          if(disposed) return
+          if(disposed || conn !== activeConnection) return
           setStreamStatus({ state: 'error', message: e?.message || 'SignalR live hub closed; legacy REST polling remains active.', lastEventAt: new Date().toISOString() })
+          scheduleRetry()
         })
 
-        await conn.start()
-        if(disposed || !conn) return
-        await joinLiveLine(conn, null)
-        setStreamStatus({ state: 'connected', message: 'SignalR live hub active.', lastEventAt: new Date().toISOString() })
-        const lastEventId = readLastLiveEventId()
-        const query = lastEventId ? `?afterEventId=${encodeURIComponent(lastEventId)}` : ''
-        const replay = await api<{ events: LiveRealtimeEnvelope[] }>(`/live/realtime/replay${query}`, token).catch(() => ({ events: [] }))
-        replay.events.forEach(item => {
-          const snap = signalREnvelopeToSnapshot(item)
-          if(snap) applyRealtimeSnapshot(snap)
-        })
+        await activeConnection.start()
+        if(disposed || conn !== activeConnection) return
+        await recover(activeConnection)
       }catch(e:any){
         if(disposed) return
         const message = e instanceof Error ? e.message : 'SignalR live connection failed.'
         console.warn('SignalR live hub unavailable; legacy REST polling remains active.', e)
         setStreamStatus({ state: 'error', message, lastEventAt: new Date().toISOString() })
+        const failed = conn
+        conn = null
+        if(failed) await failed.stop().catch(() => undefined)
+        scheduleRetry()
       }
     }
 
@@ -335,6 +371,10 @@ export default function LivePage({ token, role }: Props){
 
     return () => {
       disposed = true
+      if(retryTimer !== null) window.clearTimeout(retryTimer)
+      if(streamTimerRef.current !== null) window.clearTimeout(streamTimerRef.current)
+      streamTimerRef.current = null
+      pendingStreamRef.current = null
       liveConnectionRef.current = null
       if(conn) conn.stop().catch(() => undefined)
     }

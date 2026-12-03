@@ -1,4 +1,5 @@
 using Bakery.Api.Services;
+using Xunit;
 
 namespace Bakery.Api.Tests;
 

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace Bakery.Api.Models;
 
@@ -151,7 +152,7 @@ public class AIFineTuneRecommendation : AuditableEntity
     public string LimitationsJson { get; set; } = "[]";
     public string EvidenceJson { get; set; } = "{}";
     public DateTime RecommendationCreatedAtUtc { get; set; } = DateTime.UtcNow;
-    public AICohortFlowWindow? CohortFlowWindow { get; set; }
-    public Run? Run { get; set; }
-    public Product? Product { get; set; }
+    [JsonIgnore] public AICohortFlowWindow? CohortFlowWindow { get; set; }
+    [JsonIgnore] public Run? Run { get; set; }
+    [JsonIgnore] public Product? Product { get; set; }
 }

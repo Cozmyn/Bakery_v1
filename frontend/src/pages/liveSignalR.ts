@@ -29,10 +29,7 @@ export async function buildLiveSignalRConnection(token: string, lineId?: string 
 
   const connection = builder.build()
 
-  connection.onreconnected(async () => {
-    await joinLiveLine(connection, lineId)
-  })
-
+  // The page owns rejoin and replay recovery, to avoid duplicate subscriptions.
   return connection
 }
 

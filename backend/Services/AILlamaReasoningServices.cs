@@ -85,7 +85,7 @@ public sealed class LlamaHttpInferenceClient
                     new { role = "user", content = userPrompt }
                 }
             };
-            response = await _http.PostAsJsonAsync($"{endpoint}/api/chat", body, AIHistoricalLearningJson.Options, cts.Token);
+            response = await SendJsonAsync($"{endpoint}/api/chat", body, cts.Token);
         }
         else if (provider is "llama.cpp" or "llamacpp" or "llama-cpp")
         {
@@ -99,7 +99,7 @@ public sealed class LlamaHttpInferenceClient
                 seed = deterministicSeed,
                 cache_prompt = false
             };
-            response = await _http.PostAsJsonAsync($"{endpoint}/completion", body, AIHistoricalLearningJson.Options, cts.Token);
+            response = await SendJsonAsync($"{endpoint}/completion", body, cts.Token);
         }
         else
         {
@@ -114,23 +114,35 @@ public sealed class LlamaHttpInferenceClient
                 maxOutputTokens = options.MaxOutputTokens,
                 seed = deterministicSeed
             };
-            response = await _http.PostAsJsonAsync(endpoint, body, AIHistoricalLearningJson.Options, cts.Token);
+            response = await SendJsonAsync(endpoint, body, cts.Token);
         }
 
+        using var ownedResponse = response;
         if (!response.IsSuccessStatusCode)
         {
-            var errorSnippet = await ReadLimitedStringAsync(response.Content, Math.Max(512, options.MaxErrorResponseBytes), cts.Token);
+            var errorSnippet = await ReadLimitedStringAsync(response.Content, Math.Max(1, options.MaxErrorResponseBytes), cts.Token, truncate: true);
             throw new HttpRequestException($"Llama provider returned {(int)response.StatusCode}: {errorSnippet}", null, response.StatusCode);
         }
 
-        var raw = await ReadLimitedStringAsync(response.Content, Math.Max(4096, options.MaxProviderResponseBytes), cts.Token);
+        var raw = await ReadLimitedStringAsync(response.Content, Math.Max(1, options.MaxProviderResponseBytes), cts.Token);
         sw.Stop();
         var content = ExtractContent(raw);
         return new LlamaProviderResponse(content, string.IsNullOrWhiteSpace(raw) ? "{}" : raw, EstimateTokens(content), sw.ElapsedMilliseconds);
     }
 
-    private static async Task<string> ReadLimitedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendJsonAsync<T>(string endpoint, T body, CancellationToken ct)
     {
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = JsonContent.Create(body, options: AIHistoricalLearningJson.Options)
+        };
+        return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
+
+    private static async Task<string> ReadLimitedStringAsync(HttpContent content, int maxBytes, CancellationToken ct, bool truncate = false)
+    {
+        if (!truncate && content.Headers.ContentLength is long length && length > maxBytes)
+            throw new InvalidOperationException($"Llama provider response exceeded {maxBytes} bytes; refusing to load oversized response into memory.");
         await using var stream = await content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream(capacity: Math.Min(maxBytes, 8192));
         var chunk = new byte[8192];
@@ -144,7 +156,7 @@ public sealed class LlamaHttpInferenceClient
             if (total >= maxBytes)
             {
                 var extra = await stream.ReadAsync(chunk.AsMemory(0, 1), ct);
-                if (extra > 0) throw new InvalidOperationException($"Llama provider response exceeded {maxBytes} bytes; refusing to load oversized response into memory.");
+                if (extra > 0 && !truncate) throw new InvalidOperationException($"Llama provider response exceeded {maxBytes} bytes; refusing to load oversized response into memory.");
                 break;
             }
         }

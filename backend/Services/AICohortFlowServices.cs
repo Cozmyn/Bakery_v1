@@ -696,7 +696,7 @@ public sealed class AICohortFlowWindowService
         var nowUtc = req.NowUtc ?? DateTime.UtcNow;
         var maxWindows = Math.Min(50, Math.Max(1, req.MaxWindows));
         var query = _db.AICohortFlowWindows.AsNoTracking()
-            .Where(x => x.IsPartial || !x.IsMatured || (x.ExpectedDownstreamReadyAtUtc.HasValue && x.ExpectedDownstreamReadyAtUtc.Value <= nowUtc));
+            .Where(x => x.IsPartial || !x.IsMatured);
         if (req.RunId.HasValue) query = query.Where(x => x.RunId == req.RunId.Value);
         if (!req.IncludeNotReady)
             query = query.Where(x => !x.ExpectedDownstreamReadyAtUtc.HasValue || x.ExpectedDownstreamReadyAtUtc.Value <= nowUtc);
@@ -828,10 +828,10 @@ public sealed class AICohortFlowWindowService
             ? AICohortJson.Round2(manualSortLossEstimate.Value / (decimal)manualSortReferenceCount * 100m)
             : null;
         var p3ObservationMinutes = Math.Max(1m, (decimal)(p3ExpectedWindowEnd - p3ExpectedWindowStart).TotalMinutes);
-        decimal? inferredP3OutputProductsPerHour = p3.Count > 0
+        decimal? inferredP3OutputProductsPerHour = p3.Count > 0 && !p3Inference.IsContaminated
             ? AICohortJson.Round2(p3.Count / p3ObservationMinutes * 60m)
             : null;
-        decimal? inferredPackagedSellableProductsPerHour = pack.MatchedProductCount > 0
+        decimal? inferredPackagedSellableProductsPerHour = pack.MatchedProductCount > 0 && !p3Inference.IsContaminated
             ? AICohortJson.Round2(pack.MatchedProductCount / interval * 60m)
             : null;
         var pph = producedProductsPerHour;
@@ -2053,6 +2053,8 @@ public sealed class AICohortFlowWindowService
         if (c.TrustRate < 50m) a.Add(new { code = "LOW_TRUST", severity = "watch", message = c.TrustExplanation });
         if (string.Equals(c.DataQualityStatus, "warnings_or_partial", StringComparison.OrdinalIgnoreCase)) a.Add(new { code = "DATA_QUALITY_WARNING", severity = "watch", message = "Data quality warnings or partial cohort evidence were detected; treat recommendations conservatively." });
         if (string.Equals(c.NoAdviceReasonCode, "cohort_evidence_incomplete_or_low_trust", StringComparison.OrdinalIgnoreCase) && c.P3Count <= 0) a.Add(new { code = "P3_NOT_AVAILABLE", severity = "watch", message = "P3 evidence is missing/unavailable for this cohort; no P3 identity is inferred." });
+        if (c.EvidenceJson.Contains("\"P3_WINDOW_CONTAMINATED_OR_OVERLAPPING\"", StringComparison.Ordinal))
+            a.Add(new { code = "P3_WINDOW_CONTAMINATION", severity = "warning", message = "Observed P3 count exceeds the upstream cohort; downstream output is not reliable. Check overlap and the configured delay." });
         if (string.Equals(c.DominantProblemCode, "MANUAL_SORT_LOSS_HIGH", StringComparison.OrdinalIgnoreCase)) a.Add(new { code = "P3_LOW_OUTPUT_OR_MANUAL_SORT_LOSS_HIGH", severity = "watch", message = "P3 observed output is below VIS/VIES count after manual sorting; investigate manual sorting loss before packaging optimization." });
         if ((c.UnderweightRiskPct ?? 0m) > 0m) a.Add(new { code = "UNDERWEIGHT_RISK", severity = "critical", message = $"{c.UnderweightRiskPct:0.##}% boxes under minimum." });
         if (l?.PackAverageWeightMaxG is decimal maxBoxWeight && c.AverageBoxWeightG.HasValue && c.AverageBoxWeightG.Value > maxBoxWeight) a.Add(new { code = "BOX_AVG_OVER_MAX", severity = "warning", message = "Average box weight is above masterdata max." });

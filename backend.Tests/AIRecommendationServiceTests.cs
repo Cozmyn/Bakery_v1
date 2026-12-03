@@ -50,6 +50,11 @@ public class AIRecommendationServiceTests
         await using var db = TestDbFactory.NewDb("ai-rec-human-review");
         var deviation = SeedDeviation(db, metricCode: "AVERAGE_LINE_SPEED", actual: 0.75m, expected: 1.00m, confidence: 0.95m);
         SeedCause(db, deviation, AIRootCauseCategory.LineSpeed, AIActionType.AdjustSpeedWithApproval, confidence: 0.95m);
+        db.ProductProcessLimits.Add(new ProductProcessLimits
+        {
+            ProductId = deviation.ProductId, LineSpeedTargetMps = 1.00m,
+            LineSpeedMinMps = 0.70m, LineSpeedMaxMps = 1.10m
+        });
         await db.SaveChangesAsync();
 
         var service = NewService(db);

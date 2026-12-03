@@ -54,18 +54,18 @@ public class PostgreSqlIntegrationTests
             return;
         }
 
-        var schema = "bakery_it_" + Guid.NewGuid().ToString("N");
+        var database = "bakery_it_" + Guid.NewGuid().ToString("N");
         await using var admin = new NpgsqlConnection(baseConnectionString);
         await admin.OpenAsync();
         await using (var create = admin.CreateCommand())
         {
-            create.CommandText = $"CREATE SCHEMA \"{schema}\";";
+            create.CommandText = $"CREATE DATABASE \"{database}\";";
             await create.ExecuteNonQueryAsync();
         }
 
         try
         {
-            var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { SearchPath = schema };
+            var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = database, SearchPath = "public", Pooling = false };
             var options = new DbContextOptionsBuilder<AppDbContext>()
                 .UseNpgsql(builder.ConnectionString)
                 .Options;
@@ -77,7 +77,7 @@ public class PostgreSqlIntegrationTests
                     ["DatabaseMigrations:Mode"] = "ApplyAndExit",
                     ["DatabaseMigrations:RunOnStartup"] = "true",
                     ["DatabaseMigrations:MigrationsPath"] = Path.Combine(FindRepositoryRoot(), "backend", "Database", "Migrations"),
-                    ["DatabaseMigrations:AdvisoryLockKey"] = "bakery-ai-advisor-test-" + schema
+                    ["DatabaseMigrations:AdvisoryLockKey"] = "bakery-ai-advisor-test-" + database
                 })
                 .Build();
 
@@ -85,6 +85,13 @@ public class PostgreSqlIntegrationTests
 
             await using var conn = new NpgsqlConnection(builder.ConnectionString);
             await conn.OpenAsync();
+            await using (var hypertables = conn.CreateCommand())
+            {
+                hypertables.CommandText = @"SELECT COUNT(*) FROM timescaledb_information.hypertables
+WHERE hypertable_schema = 'public' AND hypertable_name IN
+('MeasurementEvents','VisualDefectEvents','EncoderEvents','OperatorEvents','LineTelemetryEvents','PackagingLoadEvents','PackagingWeightEvents','AnalyticsBuckets20');";
+                Assert.Equal(8L, (long)(await hypertables.ExecuteScalarAsync() ?? 0L));
+            }
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = @"
@@ -164,12 +171,52 @@ WHERE table_schema = current_schema()
                 Assert.Equal(11L, (long)(await cmd.ExecuteScalarAsync() ?? 0L));
             }
 
+            // The new receipt and event registry are ordinary tables: their
+            // uniqueness is enforced even when a retransmitted timestamp changes.
+            await using (var keys = conn.CreateCommand())
+            {
+                keys.CommandText = @"SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema = 'public' AND table_name IN ('AcquisitionIngestReceipts','AcquisitionEventKeys');";
+                Assert.Equal(2L, (long)(await keys.ExecuteScalarAsync() ?? 0L));
+            }
+
             var productId = Guid.NewGuid();
             var runId = Guid.NewGuid();
             db.Products.Add(new Product { Id = productId, Code = "IT", Name = "Integration Test Bread", Source = "test" });
             db.Runs.Add(new Run { Id = runId, ProductId = productId, StartUtc = DateTime.UtcNow.AddMinutes(-30), Status = RunStatus.Running, Source = "test" });
             db.AIDeviationEvents.Add(NewDeviation(runId, productId, "active-dedupe-key"));
             await db.SaveChangesAsync();
+
+            var measurement = new MeasurementEventIngestDto
+            {
+                RunId = runId, Point = (int)PointCode.P1, TsUtc = DateTime.UtcNow,
+                DeviceKey = "P1_RULER", AcquisitionSequence = 12345, PieceSeqIndex = 12345,
+                PieceUid = "integration-piece-12345", WidthMm = 40, LengthMm = 100, HeightMm = 20
+            };
+            var request = new IndustrialAcquisitionIngestRequest
+            {
+                BatchId = Guid.NewGuid(), EdgeNodeId = "integration-test", PublishedAtUtc = DateTime.UtcNow,
+                Measurements = new[] { measurement, measurement with { TsUtc = measurement.TsUtc.AddMilliseconds(10) } }
+            };
+            var ingest = new AcquisitionIngestRepository(db, NullLogger<AcquisitionIngestRepository>.Instance);
+            await ingest.WriteAsync(request, CancellationToken.None);
+            await ingest.WriteAsync(request, CancellationToken.None);
+            // Another batch and different timestamp, but the same physical sequence.
+            var retransmission = request with
+            {
+                BatchId = Guid.NewGuid(),
+                Measurements = new[] { measurement with { TsUtc = measurement.TsUtc.AddSeconds(1) } }
+            };
+            await using var otherDb = new AppDbContext(options);
+            var otherIngest = new AcquisitionIngestRepository(otherDb, NullLogger<AcquisitionIngestRepository>.Instance);
+            await otherIngest.WriteAsync(retransmission, CancellationToken.None);
+            Assert.Equal(1, await db.MeasurementEvents.CountAsync(x => x.RunId == runId && x.DeviceKey == "P1_RULER" && x.AcquisitionSequence == 12345));
+            await using (var receipt = conn.CreateCommand())
+            {
+                receipt.CommandText = @"SELECT COUNT(*) FROM ""AcquisitionIngestReceipts"" WHERE ""BatchId"" = @id";
+                receipt.Parameters.AddWithValue("id", request.BatchId);
+                Assert.Equal(1L, (long)(await receipt.ExecuteScalarAsync() ?? 0L));
+            }
 
             var cohortId = Guid.NewGuid();
             db.AICohortFeatureVectors.Add(new AICohortFeatureVector
@@ -260,7 +307,7 @@ WHERE table_schema = current_schema()
         finally
         {
             await using var drop = admin.CreateCommand();
-            drop.CommandText = $"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE;";
+            drop.CommandText = $"DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE);";
             await drop.ExecuteNonQueryAsync();
         }
     }

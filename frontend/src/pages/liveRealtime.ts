@@ -49,3 +49,20 @@ export function trimRealtimeSnapshot(snapshot: LiveRealtimeSnapshot): LiveRealti
   next.alerts = Array.isArray(next.alerts) ? next.alerts.slice(0, 20) : []
   return next
 }
+
+// Redis replay and SignalR may deliver the same event or older snapshots in either order.
+// Use the server snapshot timestamp, not arrival time; event IDs identify duplicate deliveries.
+export function isNewerLiveSnapshot(next: LiveRealtimeSnapshot, previous: LiveRealtimeSnapshot | null): boolean {
+  if(!previous) return true
+  const nextTime = Date.parse(next.generatedAtUtc || '')
+  const previousTime = Date.parse(previous.generatedAtUtc || '')
+  if(Number.isFinite(previousTime) && (!Number.isFinite(nextTime) || nextTime < previousTime)) return false
+  if(next.lastEventId && next.lastEventId === previous.lastEventId && next.generatedAtUtc === previous.generatedAtUtc) return false
+  if(nextTime === previousTime){
+    const parse = (id?: string | null) => id && /^\d+-\d+$/.test(id) ? id.split('-').map(Number) : null
+    const a = parse(next.lastEventId), b = parse(previous.lastEventId)
+    if(a && b) return a[0] > b[0] || (a[0] === b[0] && a[1] > b[1])
+    if(!next.lastEventId || !previous.lastEventId) return false
+  }
+  return true
+}

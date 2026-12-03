@@ -352,7 +352,7 @@ public class AIHistoricalLearningEngineTests
     {
         for (var i = 1; i <= count; i++)
         {
-            db.MeasurementEvents.Add(Measure(runId, PointCode.P3, i, start.AddMilliseconds(i * 5), row: 1, pos: 1, length: 110m, width: 55m, height: 30m));
+            db.MeasurementEvents.Add(Measure(runId, PointCode.P3, i, start.AddMilliseconds((i - 1) * 5), row: 1, pos: 1, length: 110m, width: 55m, height: 30m));
         }
     }
 

@@ -148,7 +148,8 @@ public class ProductionConfigurationValidatorTests
                 ("Csrf:RequireSecureCookie", "true"),
                 ("PasswordReset:ExposeTokenInDevelopmentResponse", "false"),
                 ("Seed:EnableDemoSeed", "false"),
-                ("BackgroundWorkers:Mode", "ApiOnly")),
+                ("BackgroundWorkers:Mode", "ApiOnly"),
+                ("EdgeIngest:ApiKey", "ci-only-explicit-industrial-ingest-test-key-2026")),
             new TestHostEnvironment("Production"));
     }
 
